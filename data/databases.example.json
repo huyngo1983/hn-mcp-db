@@ -23,5 +23,18 @@
     "database": "mydb",
     "authSource": "admin",
     "allowedCollections": []
+  },
+  "pg": {
+    "enabled": false,
+    "mode": "connectionString",
+    "connectionString": "postgresql://postgres:change_me@127.0.0.1:5432/postgres",
+    "host": "127.0.0.1",
+    "port": 5432,
+    "user": "postgres",
+    "password": "",
+    "database": "postgres",
+    "ssl": false,
+    "rejectUnauthorized": false,
+    "allowedTables": []
   }
 }

@@ -2,9 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { MongoDbClient } from './mongo.js';
+import { PostgresClient, type PgConfig } from './pg.js';
 import { SqlServerClient } from './sql.js';
 
-export type McpProvider = 'mssql' | 'mongo';
+export type McpProvider = 'mssql' | 'mongo' | 'pg';
 
 export type DbConfig =
   | {
@@ -142,13 +143,74 @@ export const MongoSettingsSchema = z
     }
   });
 
+export const PgSettingsSchema = z
+  .object({
+    enabled: z.boolean().default(false),
+    mode: z.enum(['connectionString', 'params']).default('connectionString'),
+    connectionString: z.string().trim().optional().default(''),
+    host: z.string().trim().optional().default('127.0.0.1'),
+    port: z.number().int().min(1).max(65535).default(5432),
+    user: z.string().trim().optional().default(''),
+    password: z.string().optional().default(''),
+    database: z.string().trim().optional().default(''),
+    ssl: z.boolean().default(false),
+    rejectUnauthorized: z.boolean().default(false),
+    allowedTables: stringListSchema,
+  })
+  .superRefine((val, ctx) => {
+    if (!val.enabled) {
+      return;
+    }
+    if (val.mode === 'connectionString') {
+      if (!val.connectionString || !/^postgres(ql)?:\/\//i.test(val.connectionString)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['connectionString'],
+          message:
+            'connectionString must start with "postgres://" or "postgresql://" when PostgreSQL is enabled in connectionString mode',
+        });
+      }
+      return;
+    }
+    if (!val.host) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['host'],
+        message: 'host is required when PostgreSQL is enabled in params mode',
+      });
+    }
+    if (!val.user) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['user'],
+        message: 'user is required when PostgreSQL is enabled in params mode',
+      });
+    }
+    if (!val.password) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['password'],
+        message: 'password is required when PostgreSQL is enabled in params mode',
+      });
+    }
+    if (!val.database) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['database'],
+        message: 'database is required when PostgreSQL is enabled in params mode',
+      });
+    }
+  });
+
 export const DatabasesDataSchema = z.object({
   mssql: MssqlSettingsSchema,
   mongo: MongoSettingsSchema,
+  pg: z.preprocess((v) => v ?? {}, PgSettingsSchema),
 });
 
 export type MssqlSettings = z.infer<typeof MssqlSettingsSchema>;
 export type MongoSettings = z.infer<typeof MongoSettingsSchema>;
+export type PgSettings = z.infer<typeof PgSettingsSchema>;
 export type DatabasesData = z.infer<typeof DatabasesDataSchema>;
 
 export interface MssqlSettingsPatch {
@@ -180,6 +242,22 @@ export interface MongoSettingsPatch {
   database?: string;
   authSource?: string;
   allowedCollections?: string[];
+}
+
+export interface PgSettingsPatch {
+  enabled?: boolean;
+  mode?: 'connectionString' | 'params';
+  connectionString?: string;
+  clearConnectionString?: boolean;
+  host?: string;
+  port?: number;
+  user?: string;
+  password?: string;
+  clearPassword?: boolean;
+  database?: string;
+  ssl?: boolean;
+  rejectUnauthorized?: boolean;
+  allowedTables?: string[];
 }
 
 export interface MaskedMssqlConfig {
@@ -219,9 +297,29 @@ export interface MaskedMongoConfig {
   };
 }
 
+export interface MaskedPgConfig {
+  enabled: boolean;
+  mode: 'connectionString' | 'params';
+  hasConnectionString: boolean;
+  connectionStringMasked: string | null;
+  host: string;
+  port: number;
+  user: string;
+  hasPassword: boolean;
+  database: string;
+  ssl: boolean;
+  rejectUnauthorized: boolean;
+  allowedTables: string[];
+  status: {
+    connected: boolean;
+    target: string | null;
+  };
+}
+
 export interface MaskedDatabasesConfig {
   mssql: MaskedMssqlConfig;
   mongo: MaskedMongoConfig;
+  pg: MaskedPgConfig;
 }
 
 export interface DatabaseHealthStatus {
@@ -231,6 +329,10 @@ export interface DatabaseHealthStatus {
     connected: boolean;
   };
   mongo: {
+    enabled: boolean;
+    connected: boolean;
+  };
+  pg: {
     enabled: boolean;
     connected: boolean;
   };
@@ -299,6 +401,23 @@ export function maskMongoUri(raw: string): string {
   }
 }
 
+export function maskPgConnectionString(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return '';
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.password) {
+      parsed.password = '***';
+    }
+    return parsed.toString();
+  } catch {
+    return trimmed.replace(/(postgres(?:ql)?:\/\/[^:@/]+:)[^@/]+@/i, '$1***@');
+  }
+}
+
 function buildSqlClient(settings: MssqlSettings): SqlServerClient | undefined {
   if (!settings.enabled) {
     return undefined;
@@ -360,14 +479,50 @@ function buildMongoClient(settings: MongoSettings): MongoDbClient | undefined {
   }
 }
 
+function buildPgClient(settings: PgSettings): PostgresClient | undefined {
+  if (!settings.enabled) {
+    return undefined;
+  }
+
+  const allowedTables = new Set(settings.allowedTables.map((item) => item.toLowerCase()));
+  const pgConfig: PgConfig =
+    settings.mode === 'connectionString'
+      ? {
+          mode: 'connectionString',
+          connectionString: settings.connectionString,
+          ssl: settings.ssl,
+          rejectUnauthorized: settings.rejectUnauthorized,
+          allowedTables,
+        }
+      : {
+          mode: 'params',
+          host: settings.host,
+          port: settings.port,
+          user: settings.user,
+          password: settings.password,
+          database: settings.database,
+          ssl: settings.ssl,
+          rejectUnauthorized: settings.rejectUnauthorized,
+          allowedTables,
+        };
+
+  try {
+    return new PostgresClient(pgConfig);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new DatabaseValidationError(msg);
+  }
+}
+
 /**
- * Manages SQL Server and MongoDB configurations and live connection pools backed by data/databases.json.
+ * Manages SQL Server, MongoDB, and PostgreSQL configurations and live connection pools backed by data/databases.json.
  */
 export class DatabaseManager {
   private readonly filePath: string;
   private data: DatabasesData;
   private sqlClient?: SqlServerClient;
   private mongoClient?: MongoDbClient;
+  private pgClient?: PostgresClient;
   private writeChain: Promise<void> = Promise.resolve();
 
   constructor(filePath: string, initialData: DatabasesData) {
@@ -375,16 +530,22 @@ export class DatabaseManager {
     this.data = initialData;
     this.sqlClient = buildSqlClient(initialData.mssql);
     this.mongoClient = buildMongoClient(initialData.mongo);
+    this.pgClient = buildPgClient(initialData.pg);
   }
 
   getFilePath(): string {
     return this.filePath;
   }
 
-  getClients(): { sqlClient?: SqlServerClient; mongoClient?: MongoDbClient } {
+  getClients(): {
+    sqlClient?: SqlServerClient;
+    mongoClient?: MongoDbClient;
+    pgClient?: PostgresClient;
+  } {
     return {
       sqlClient: this.sqlClient,
       mongoClient: this.mongoClient,
+      pgClient: this.pgClient,
     };
   }
 
@@ -395,6 +556,9 @@ export class DatabaseManager {
     }
     if (this.mongoClient) {
       providers.push('mongo');
+    }
+    if (this.pgClient) {
+      providers.push('pg');
     }
     return providers;
   }
@@ -410,11 +574,15 @@ export class DatabaseManager {
         enabled: Boolean(this.mongoClient),
         connected: this.mongoClient?.connected ?? false,
       },
+      pg: {
+        enabled: Boolean(this.pgClient),
+        connected: this.pgClient?.connected ?? false,
+      },
     };
   }
 
   getMaskedConfig(): MaskedDatabasesConfig {
-    const { mssql, mongo } = this.data;
+    const { mssql, mongo, pg } = this.data;
     return {
       mssql: {
         enabled: mssql.enabled,
@@ -453,12 +621,33 @@ export class DatabaseManager {
           target: this.mongoClient?.target ?? null,
         },
       },
+      pg: {
+        enabled: pg.enabled,
+        mode: pg.mode,
+        hasConnectionString: Boolean(pg.connectionString),
+        connectionStringMasked: pg.connectionString
+          ? maskPgConnectionString(pg.connectionString)
+          : null,
+        host: pg.host,
+        port: pg.port,
+        user: pg.user,
+        hasPassword: Boolean(pg.password),
+        database: pg.database,
+        ssl: pg.ssl,
+        rejectUnauthorized: pg.rejectUnauthorized,
+        allowedTables: [...pg.allowedTables],
+        status: {
+          connected: this.pgClient?.connected ?? false,
+          target: this.pgClient?.target ?? null,
+        },
+      },
     };
   }
 
   warmup(): void {
     this.warmupSqlClient(this.sqlClient);
     this.warmupMongoClient(this.mongoClient);
+    this.warmupPgClient(this.pgClient);
   }
 
   private warmupSqlClient(client: SqlServerClient | undefined): void {
@@ -497,6 +686,24 @@ export class DatabaseManager {
       });
   }
 
+  private warmupPgClient(client: PostgresClient | undefined): void {
+    if (!client) {
+      return;
+    }
+    void client
+      .connect()
+      .then(() => {
+        console.log(`[PG] Connected to ${client.target}`);
+      })
+      .catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error(
+          `[PG] Initial connection failed (${msg}). Will retry automatically on incoming MCP tool calls. target: ${client.target}`,
+          err,
+        );
+      });
+  }
+
   async closeAll(): Promise<void> {
     if (this.sqlClient) {
       try {
@@ -513,6 +720,15 @@ export class DatabaseManager {
         console.log('[Mongo] Client connection closed.');
       } catch (err) {
         console.error('[Mongo] Error closing client connection:', err);
+      }
+    }
+
+    if (this.pgClient) {
+      try {
+        await this.pgClient.close();
+        console.log('[PG] Connection pool closed.');
+      } catch (err) {
+        console.error('[PG] Error closing connection pool:', err);
       }
     }
   }
@@ -579,6 +795,36 @@ export class DatabaseManager {
     };
   }
 
+  private mergePg(base: PgSettings, patch: PgSettingsPatch): PgSettings {
+    const nextConnectionString = patch.clearConnectionString
+      ? ''
+      : patch.connectionString !== undefined && patch.connectionString.trim() !== ''
+        ? patch.connectionString.trim()
+        : base.connectionString;
+
+    const nextPassword = patch.clearPassword
+      ? ''
+      : patch.password !== undefined && patch.password !== ''
+        ? patch.password
+        : base.password;
+
+    return {
+      enabled: patch.enabled !== undefined ? patch.enabled : base.enabled,
+      mode: patch.mode !== undefined ? patch.mode : base.mode,
+      connectionString: nextConnectionString,
+      host: patch.host !== undefined ? patch.host : base.host,
+      port: patch.port !== undefined ? patch.port : base.port,
+      user: patch.user !== undefined ? patch.user : base.user,
+      password: nextPassword,
+      database: patch.database !== undefined ? patch.database : base.database,
+      ssl: patch.ssl !== undefined ? patch.ssl : base.ssl,
+      rejectUnauthorized:
+        patch.rejectUnauthorized !== undefined ? patch.rejectUnauthorized : base.rejectUnauthorized,
+      allowedTables:
+        patch.allowedTables !== undefined ? patch.allowedTables : [...base.allowedTables],
+    };
+  }
+
   private persistAtomically(validated: DatabasesData): void {
     const dir = path.dirname(this.filePath);
     fs.mkdirSync(dir, { recursive: true });
@@ -602,6 +848,7 @@ export class DatabaseManager {
       const validated = validateDatabasesData({
         mssql: mergedMssql,
         mongo: this.data.mongo,
+        pg: this.data.pg,
       });
 
       const nextSqlClient = buildSqlClient(validated.mssql);
@@ -628,6 +875,7 @@ export class DatabaseManager {
       const validated = validateDatabasesData({
         mssql: this.data.mssql,
         mongo: mergedMongo,
+        pg: this.data.pg,
       });
 
       const nextMongoClient = buildMongoClient(validated.mongo);
@@ -645,6 +893,33 @@ export class DatabaseManager {
 
       this.warmupMongoClient(nextMongoClient);
       return this.getMaskedConfig().mongo;
+    });
+  }
+
+  async updatePg(patch: PgSettingsPatch): Promise<MaskedPgConfig> {
+    return this.enqueueWrite(() => {
+      const mergedPg = this.mergePg(this.data.pg, patch);
+      const validated = validateDatabasesData({
+        mssql: this.data.mssql,
+        mongo: this.data.mongo,
+        pg: mergedPg,
+      });
+
+      const nextPgClient = buildPgClient(validated.pg);
+      this.persistAtomically(validated);
+
+      const prevPgClient = this.pgClient;
+      this.data = validated;
+      this.pgClient = nextPgClient;
+
+      if (prevPgClient) {
+        void prevPgClient.close().catch((err: unknown) => {
+          console.error('[PG] Error closing previous connection pool:', err);
+        });
+      }
+
+      this.warmupPgClient(nextPgClient);
+      return this.getMaskedConfig().pg;
     });
   }
 
@@ -695,6 +970,38 @@ export class DatabaseManager {
       tempClient = buildMongoClient(parsed.data);
       if (!tempClient) {
         return { ok: false, error: 'MongoDB client could not be constructed.' };
+      }
+
+      await tempClient.connect();
+      return {
+        ok: true,
+        target: tempClient.target,
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { ok: false, error: msg };
+    } finally {
+      if (tempClient) {
+        await tempClient.close().catch(() => undefined);
+      }
+    }
+  }
+
+  async testPg(patch: PgSettingsPatch): Promise<ConnectionTestResult> {
+    let tempClient: PostgresClient | undefined;
+    try {
+      const merged = this.mergePg(this.data.pg, { ...patch, enabled: true });
+      const parsed = PgSettingsSchema.safeParse(merged);
+      if (!parsed.success) {
+        return {
+          ok: false,
+          error: formatZodIssues(parsed.error.issues),
+        };
+      }
+
+      tempClient = buildPgClient(parsed.data);
+      if (!tempClient) {
+        return { ok: false, error: 'PostgreSQL client could not be constructed.' };
       }
 
       await tempClient.connect();

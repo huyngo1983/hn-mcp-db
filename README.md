@@ -1,10 +1,10 @@
-# Database MCP Server (SQL Server + MongoDB | Express + TypeScript + Self-Hosted OAuth 2.1 PKCE)
+# Database MCP Server (SQL Server + MongoDB + PostgreSQL | Express + TypeScript + Self-Hosted OAuth 2.1 PKCE)
 
-A read-only, multi-database MCP Server (**Microsoft SQL Server** & **MongoDB**, easily extensible for `pg_`, etc.) built with Node.js 22+ & TypeScript (ESM, strict mode). It uses **Streamable HTTP** in **Stateless** mode (`/mcp`) with built-in self-hosted **OAuth 2.1 + PKCE** to connect directly to **Gemini Web App (`gemini.google.com`)**, **Antigravity**, **Cursor**, **VS Code**, and **Claude**.
+A read-only, multi-database MCP Server (**Microsoft SQL Server**, **MongoDB**, and **PostgreSQL**) built with Node.js 22+ & TypeScript (ESM, strict mode). It uses **Streamable HTTP** in **Stateless** mode (`/mcp`) with built-in self-hosted **OAuth 2.1 + PKCE** to connect directly to **Gemini Web App (`gemini.google.com`)**, **Antigravity**, **Cursor**, **VS Code**, and **Claude**.
 
 ## Key Features
 
-- **Dynamic Database Configuration via `data/databases.json`** (`mssql`, `mongo`, or both), with live hot-reload and connection testing from `/admin`.
+- **Dynamic Database Configuration via `data/databases.json`** (`mssql`, `mongo`, `pg`, or any combination), with live hot-reload and connection testing from `/admin`.
 - **3 Read-Only MCP Tools for SQL Server (`mssql_*`)**:
   - `mssql_list_tables`: Lists `TABLE_SCHEMA`, `TABLE_NAME`, `TABLE_TYPE` from `INFORMATION_SCHEMA.TABLES` (supports table filtering via `allowedTables` in `data/databases.json`).
   - `mssql_describe_table`: Returns column definitions (`DATA_TYPE`, length, `IS_NULLABLE`, `IS_PRIMARY_KEY`).
@@ -17,6 +17,10 @@ A read-only, multi-database MCP Server (**Microsoft SQL Server** & **MongoDB**, 
   - `mongo_count_documents`: Counts documents matching an optional filter.
   - `mongo_distinct`: Returns distinct values for a specified field (capped at 100 values).
   - `mongo_list_indexes`: Lists all indexes on a collection.
+- **3 Read-Only MCP Tools for PostgreSQL (`pg_*`)**:
+  - `pg_list_tables`: Lists `table_schema`, `table_name`, `table_type` from `information_schema.tables` (supports table filtering via `allowedTables` in `data/databases.json`).
+  - `pg_describe_table`: Returns column definitions (`data_type`, length, `is_nullable`, `column_default`, `is_primary_key`).
+  - `pg_run_select_query`: Allows only `SELECT` / `WITH` queries inside a `BEGIN READ ONLY` transaction with `statement_timeout = 15000`; blocks `;`, SQL comments (`--`, `/* */`), and write/DDL keywords; caps results at **100 rows**.
 - **Dual Authentication via `data/accounts.json`**:
   - **Self-hosted OAuth 2.1 + PKCE (`S256`)** for Gemini Web App and AI clients supporting MCP Authorization (per-client `approvalPassword`, optional `clientSecret`, and `HMAC-SHA256` tokens).
   - **API Keys (`apiKeys[]`)** verified with `crypto.timingSafeEqual` (convenient for Antigravity, Cursor, VS Code, and `curl` testing), supporting enable/disable and optional expiration.
@@ -42,12 +46,14 @@ src/
 ├── db/
 │   ├── index.ts             # Zod-validated DatabaseManager (data/databases.json), hot-reload & connection testing
 │   ├── sql.ts               # SQL Server connection pool & read-only client
-│   └── mongo.ts             # MongoDB connection pool & read-only client
+│   ├── mongo.ts             # MongoDB connection pool & read-only client
+│   └── pg.ts                # PostgreSQL connection pool & read-only client
 └── mcp/
     ├── index.ts             # /mcp routes, Bearer/OAuth middleware, McpServer factory
     ├── context.ts           # AsyncLocalStorage request context & audit logging
     ├── mssql.ts             # Registers mssql_* tools
-    └── mongodb.ts           # Registers mongo_* tools
+    ├── mongodb.ts           # Registers mongo_* tools
+    └── pg.ts                # Registers pg_* tools
 
 deploy-vps-guide.md          # Step-by-step VPS deployment guide (Docker + NPM)
 ```
@@ -96,10 +102,11 @@ API keys and OAuth clients are stored in `data/accounts.json` (git-ignored):
 
 ### Databases File (`data/databases.json`)
 
-SQL Server and MongoDB connections are stored in `data/databases.json` (git-ignored):
+SQL Server, MongoDB, and PostgreSQL connections are stored in `data/databases.json` (git-ignored):
 
 - **`mssql`**: `{ enabled, mode: "connectionString" | "params", connectionString, host, port, user, password, database, encrypt, trustServerCertificate, allowedTables }`
 - **`mongo`**: `{ enabled, mode: "uri" | "params", uri, host, port, user, password, database, authSource, allowedCollections }`
+- **`pg`**: `{ enabled, mode: "connectionString" | "params", connectionString, host, port, user, password, database, ssl, rejectUnauthorized, allowedTables }`
 - Use the **Databases** tab in `/admin` to test connections (`POST /admin/api/databases/*/test`) and save changes with instant pool hot-reload.
 
 ---

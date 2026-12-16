@@ -12,6 +12,7 @@ import {
   type IndexDescriptionInfo,
 } from 'mongodb';
 import type { MongoConfig } from './index.js';
+import { executeWithQueryLog } from './logger.js';
 
 export const MAX_MONGO_DOCS = 100;
 export const MAX_DISTINCT_VALUES = 100;
@@ -314,58 +315,92 @@ export class MongoDbClient {
   }
 
   async listCollections(): Promise<CollectionInfo[]> {
-    const db = await this.getDb();
-    const collections = await db.listCollections({}, { nameOnly: false }).toArray();
-    return collections
-      .map((item) => ({
-        name: item.name,
-        type: item.type ?? 'collection',
-      }))
-      .filter((item) => this.isCollectionAllowed(item.name))
-      .sort((a, b) => a.name.localeCompare(b.name));
+    return executeWithQueryLog(
+      {
+        provider: 'mongo',
+        target: this.targetDescription,
+        operation: 'listCollections',
+        getResultCount: (rows) => rows.length,
+      },
+      async () => {
+        const db = await this.getDb();
+        const collections = await db.listCollections({}, { nameOnly: false }).toArray();
+        return collections
+          .map((item) => ({
+            name: item.name,
+            type: item.type ?? 'collection',
+          }))
+          .filter((item) => this.isCollectionAllowed(item.name))
+          .sort((a, b) => a.name.localeCompare(b.name));
+      },
+    );
   }
 
   async listIndexes(collection: string): Promise<Record<string, unknown>[]> {
     this.assertCollectionAllowed(collection);
-    const db = await this.getDb();
-    const indexes: IndexDescriptionInfo[] = await db.collection(collection).listIndexes().toArray();
-    return indexes.map((idx) => serializeBsonValue(idx) as Record<string, unknown>);
+    return executeWithQueryLog(
+      {
+        provider: 'mongo',
+        target: this.targetDescription,
+        operation: 'listIndexes',
+        collection,
+        getResultCount: (rows) => rows.length,
+      },
+      async () => {
+        const db = await this.getDb();
+        const indexes: IndexDescriptionInfo[] = await db.collection(collection).listIndexes().toArray();
+        return indexes.map((idx) => serializeBsonValue(idx) as Record<string, unknown>);
+      },
+    );
   }
 
   async describeCollection(collection: string, sampleSize = 20): Promise<CollectionDescription> {
     this.assertCollectionAllowed(collection);
     const cappedSample = Math.max(1, Math.min(sampleSize, MAX_MONGO_DOCS));
-    const db = await this.getDb();
-    const col = db.collection(collection);
 
-    const [estimatedDocumentCount, sampleDocs, indexes] = await Promise.all([
-      col.estimatedDocumentCount({ maxTimeMS: MAX_QUERY_TIME_MS }),
-      col.find({}, { limit: cappedSample, maxTimeMS: MAX_QUERY_TIME_MS }).toArray(),
-      col.listIndexes().toArray(),
-    ]);
+    return executeWithQueryLog(
+      {
+        provider: 'mongo',
+        target: this.targetDescription,
+        operation: 'describeCollection',
+        collection,
+        params: { sampleSize: cappedSample },
+        getResultCount: (res) => res.sampledDocuments,
+      },
+      async () => {
+        const db = await this.getDb();
+        const col = db.collection(collection);
 
-    const fieldStats = new Map<string, { types: Set<string>; count: number }>();
-    for (const doc of sampleDocs) {
-      collectFieldStats(doc as Record<string, unknown>, fieldStats);
-    }
+        const [estimatedDocumentCount, sampleDocs, indexes] = await Promise.all([
+          col.estimatedDocumentCount({ maxTimeMS: MAX_QUERY_TIME_MS }),
+          col.find({}, { limit: cappedSample, maxTimeMS: MAX_QUERY_TIME_MS }).toArray(),
+          col.listIndexes().toArray(),
+        ]);
 
-    const sampledCount = sampleDocs.length;
-    const fields: InferredFieldSchema[] = Array.from(fieldStats.entries())
-      .map(([field, info]) => ({
-        field,
-        types: Array.from(info.types).sort(),
-        presentIn: info.count,
-        presencePercent: sampledCount > 0 ? Math.round((info.count / sampledCount) * 100) : 0,
-      }))
-      .sort((a, b) => a.field.localeCompare(b.field));
+        const fieldStats = new Map<string, { types: Set<string>; count: number }>();
+        for (const doc of sampleDocs) {
+          collectFieldStats(doc as Record<string, unknown>, fieldStats);
+        }
 
-    return {
-      collection,
-      estimatedDocumentCount,
-      sampledDocuments: sampledCount,
-      fields,
-      indexes: indexes.map((idx) => serializeBsonValue(idx) as Record<string, unknown>),
-    };
+        const sampledCount = sampleDocs.length;
+        const fields: InferredFieldSchema[] = Array.from(fieldStats.entries())
+          .map(([field, info]) => ({
+            field,
+            types: Array.from(info.types).sort(),
+            presentIn: info.count,
+            presencePercent: sampledCount > 0 ? Math.round((info.count / sampledCount) * 100) : 0,
+          }))
+          .sort((a, b) => a.field.localeCompare(b.field));
+
+        return {
+          collection,
+          estimatedDocumentCount,
+          sampledDocuments: sampledCount,
+          fields,
+          indexes: indexes.map((idx) => serializeBsonValue(idx) as Record<string, unknown>),
+        };
+      },
+    );
   }
 
   async findDocuments(input: FindDocumentsInput): Promise<FindDocumentsResult> {
@@ -374,67 +409,110 @@ export class MongoDbClient {
     const limit = Math.max(1, Math.min(input.limit ?? 20, MAX_MONGO_DOCS));
     const skip = Math.max(0, input.skip ?? 0);
 
-    const db = await this.getDb();
-    const cursor = db.collection(input.collection).find(filter, {
-      projection: input.projection,
-      sort: input.sort as Sort | undefined,
-      skip,
-      limit: limit + 1,
-      maxTimeMS: MAX_QUERY_TIME_MS,
-    });
+    return executeWithQueryLog(
+      {
+        provider: 'mongo',
+        target: this.targetDescription,
+        operation: 'find',
+        collection: input.collection,
+        params: {
+          filter,
+          ...(input.projection !== undefined ? { projection: input.projection } : {}),
+          ...(input.sort !== undefined ? { sort: input.sort } : {}),
+          skip,
+          limit,
+        },
+        getResultCount: (res) => res.count,
+      },
+      async () => {
+        const db = await this.getDb();
+        const cursor = db.collection(input.collection).find(filter, {
+          projection: input.projection,
+          sort: input.sort as Sort | undefined,
+          skip,
+          limit: limit + 1,
+          maxTimeMS: MAX_QUERY_TIME_MS,
+        });
 
-    const rawDocs = await cursor.toArray();
-    const truncated = rawDocs.length > limit;
-    const docs = (truncated ? rawDocs.slice(0, limit) : rawDocs).map((doc) =>
-      serializeBsonValue(doc),
+        const rawDocs = await cursor.toArray();
+        const truncated = rawDocs.length > limit;
+        const docs = (truncated ? rawDocs.slice(0, limit) : rawDocs).map((doc) =>
+          serializeBsonValue(doc),
+        );
+
+        return {
+          collection: input.collection,
+          count: docs.length,
+          maxDocsLimit: limit,
+          truncated,
+          documents: docs,
+        };
+      },
     );
-
-    return {
-      collection: input.collection,
-      count: docs.length,
-      maxDocsLimit: limit,
-      truncated,
-      documents: docs,
-    };
   }
 
   async aggregate(input: AggregateInput): Promise<AggregateResult> {
     this.assertCollectionAllowed(input.collection);
     const validatedPipeline = validateReadOnlyPipeline(input.pipeline);
-
-    const db = await this.getDb();
     const safePipeline: Document[] = [...validatedPipeline, { $limit: MAX_MONGO_DOCS + 1 }];
-    const rawDocs = await db
-      .collection(input.collection)
-      .aggregate(safePipeline, { maxTimeMS: MAX_QUERY_TIME_MS })
-      .toArray();
 
-    const truncated = rawDocs.length > MAX_MONGO_DOCS;
-    const docs = (truncated ? rawDocs.slice(0, MAX_MONGO_DOCS) : rawDocs).map((doc) =>
-      serializeBsonValue(doc),
+    return executeWithQueryLog(
+      {
+        provider: 'mongo',
+        target: this.targetDescription,
+        operation: 'aggregate',
+        collection: input.collection,
+        params: { pipeline: safePipeline },
+        getResultCount: (res) => res.count,
+      },
+      async () => {
+        const db = await this.getDb();
+        const rawDocs = await db
+          .collection(input.collection)
+          .aggregate(safePipeline, { maxTimeMS: MAX_QUERY_TIME_MS })
+          .toArray();
+
+        const truncated = rawDocs.length > MAX_MONGO_DOCS;
+        const docs = (truncated ? rawDocs.slice(0, MAX_MONGO_DOCS) : rawDocs).map((doc) =>
+          serializeBsonValue(doc),
+        );
+
+        return {
+          collection: input.collection,
+          count: docs.length,
+          maxDocsLimit: MAX_MONGO_DOCS,
+          truncated,
+          documents: docs,
+        };
+      },
     );
-
-    return {
-      collection: input.collection,
-      count: docs.length,
-      maxDocsLimit: MAX_MONGO_DOCS,
-      truncated,
-      documents: docs,
-    };
   }
 
   async countDocuments(input: CountDocumentsInput): Promise<CountDocumentsResult> {
     this.assertCollectionAllowed(input.collection);
     const filter = validateReadOnlyFilter(input.filter);
-    const db = await this.getDb();
-    const count = await db
-      .collection(input.collection)
-      .countDocuments(filter, { maxTimeMS: MAX_QUERY_TIME_MS });
 
-    return {
-      collection: input.collection,
-      count,
-    };
+    return executeWithQueryLog(
+      {
+        provider: 'mongo',
+        target: this.targetDescription,
+        operation: 'countDocuments',
+        collection: input.collection,
+        params: { filter },
+        getResultCount: (res) => res.count,
+      },
+      async () => {
+        const db = await this.getDb();
+        const count = await db
+          .collection(input.collection)
+          .countDocuments(filter, { maxTimeMS: MAX_QUERY_TIME_MS });
+
+        return {
+          collection: input.collection,
+          count,
+        };
+      },
+    );
   }
 
   async distinct(input: DistinctInput): Promise<DistinctResult> {
@@ -445,23 +523,36 @@ export class MongoDbClient {
     }
 
     const filter = validateReadOnlyFilter(input.filter);
-    const db = await this.getDb();
-    const rawValues = await db
-      .collection(input.collection)
-      .distinct(field, filter, { maxTimeMS: MAX_QUERY_TIME_MS });
 
-    const truncated = rawValues.length > MAX_DISTINCT_VALUES;
-    const values = (truncated ? rawValues.slice(0, MAX_DISTINCT_VALUES) : rawValues).map((v) =>
-      serializeBsonValue(v),
+    return executeWithQueryLog(
+      {
+        provider: 'mongo',
+        target: this.targetDescription,
+        operation: 'distinct',
+        collection: input.collection,
+        params: { field, filter },
+        getResultCount: (res) => res.values.length,
+      },
+      async () => {
+        const db = await this.getDb();
+        const rawValues = await db
+          .collection(input.collection)
+          .distinct(field, filter, { maxTimeMS: MAX_QUERY_TIME_MS });
+
+        const truncated = rawValues.length > MAX_DISTINCT_VALUES;
+        const values = (truncated ? rawValues.slice(0, MAX_DISTINCT_VALUES) : rawValues).map((v) =>
+          serializeBsonValue(v),
+        );
+
+        return {
+          collection: input.collection,
+          field,
+          totalDistinctCount: rawValues.length,
+          maxValuesLimit: MAX_DISTINCT_VALUES,
+          truncated,
+          values,
+        };
+      },
     );
-
-    return {
-      collection: input.collection,
-      field,
-      totalDistinctCount: rawValues.length,
-      maxValuesLimit: MAX_DISTINCT_VALUES,
-      truncated,
-      values,
-    };
   }
 }

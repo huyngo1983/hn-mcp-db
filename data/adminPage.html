@@ -651,6 +651,87 @@
             </div>
           </form>
         </div>
+
+        <!-- PostgreSQL Card -->
+        <div class="db-card">
+          <div class="db-card-head">
+            <h2>PostgreSQL (PG)</h2>
+            <span id="dbPgStatusBadge" class="badge badge-off">Disabled</span>
+          </div>
+          <div id="dbPgTarget" class="db-target mono">Not configured</div>
+          <form id="dbPgForm">
+            <div class="checkbox-row">
+              <input id="dbPgEnabled" type="checkbox" />
+              <label for="dbPgEnabled">Enable PostgreSQL Provider</label>
+            </div>
+            <div class="field">
+              <label for="dbPgMode">Connection Mode</label>
+              <select id="dbPgMode">
+                <option value="connectionString">Connection URI (postgres:// or postgresql://)</option>
+                <option value="params">Host &amp; Parameters</option>
+              </select>
+            </div>
+
+            <div id="dbPgConnStrFields">
+              <div class="field">
+                <label for="dbPgConnStr">Connection URI</label>
+                <input id="dbPgConnStr" type="password" placeholder="Leave blank to keep existing URI" />
+                <div id="dbPgConnStrHint" class="field-hint"></div>
+              </div>
+            </div>
+
+            <div id="dbPgParamsFields" class="hidden">
+              <div class="grid-2">
+                <div class="field">
+                  <label for="dbPgHost">Host</label>
+                  <input id="dbPgHost" type="text" placeholder="127.0.0.1" />
+                </div>
+                <div class="field">
+                  <label for="dbPgPort">Port</label>
+                  <input id="dbPgPort" type="number" min="1" max="65535" value="5432" />
+                </div>
+              </div>
+              <div class="grid-2">
+                <div class="field">
+                  <label for="dbPgUser">User</label>
+                  <input id="dbPgUser" type="text" placeholder="postgres" />
+                </div>
+                <div class="field">
+                  <label for="dbPgPassword">Password</label>
+                  <input id="dbPgPassword" type="password" placeholder="Leave blank to keep existing" />
+                  <div id="dbPgPasswordHint" class="field-hint"></div>
+                </div>
+              </div>
+              <div class="field">
+                <label for="dbPgDatabase">Database</label>
+                <input id="dbPgDatabase" type="text" placeholder="postgres" />
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <div class="checkbox-row">
+                <input id="dbPgSsl" type="checkbox" />
+                <label for="dbPgSsl">Enable SSL (TLS)</label>
+              </div>
+              <div class="checkbox-row">
+                <input id="dbPgRejectUnauthorized" type="checkbox" />
+                <label for="dbPgRejectUnauthorized">Verify SSL Certificate</label>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="dbPgAllowedTables">Allowed Tables (optional, comma or newline separated)</label>
+              <textarea id="dbPgAllowedTables" placeholder="public.users, public.orders (leave empty to allow all)"></textarea>
+            </div>
+
+            <div id="dbPgTestResult" class="test-result hidden"></div>
+
+            <div class="db-actions">
+              <button id="dbPgTestBtn" class="btn-secondary" type="button">Test Connection</button>
+              <button id="dbPgSaveBtn" class="btn-primary" type="submit">Save &amp; Apply</button>
+            </div>
+          </form>
+        </div>
       </div>
     </div>
   </section>
@@ -815,6 +896,7 @@
         const providers = [];
         if (db && db.mssql && db.mssql.enabled) providers.push('mssql');
         if (db && db.mongo && db.mongo.enabled) providers.push('mongo');
+        if (db && db.pg && db.pg.enabled) providers.push('pg');
         el('summaryText').textContent =
           'API Keys: ' + s.apiKeys.enabled + '/' + s.apiKeys.total + ' enabled  |  OAuth Clients: ' +
           s.oauthClients.enabled + '/' + s.oauthClients.total + ' enabled  |  DB Providers: ' +
@@ -1047,6 +1129,12 @@
         el('dbMongoParamsFields').classList.toggle('hidden', mode !== 'params');
       }
 
+      function syncPgModeUI() {
+        const mode = el('dbPgMode').value;
+        el('dbPgConnStrFields').classList.toggle('hidden', mode !== 'connectionString');
+        el('dbPgParamsFields').classList.toggle('hidden', mode !== 'params');
+      }
+
       function renderDatabases() {
         if (!state.databases) return;
         const mssql = state.databases.mssql;
@@ -1111,6 +1199,52 @@
         el('dbMongoAuthSource').value = mongo.authSource || 'admin';
         el('dbMongoAllowedCollections').value = (mongo.allowedCollections || []).join(', ');
         syncMongoModeUI();
+
+        const pg = state.databases.pg || {
+          enabled: false,
+          mode: 'connectionString',
+          hasConnectionString: false,
+          connectionStringMasked: null,
+          host: '127.0.0.1',
+          port: 5432,
+          user: '',
+          hasPassword: false,
+          database: '',
+          ssl: false,
+          rejectUnauthorized: false,
+          allowedTables: [],
+          status: { connected: false, target: null },
+        };
+
+        const pgBadge = el('dbPgStatusBadge');
+        if (!pg.enabled) {
+          pgBadge.className = 'badge badge-off';
+          pgBadge.textContent = 'Disabled';
+        } else if (pg.status && pg.status.connected) {
+          pgBadge.className = 'badge badge-ok';
+          pgBadge.textContent = 'Connected';
+        } else {
+          pgBadge.className = 'badge badge-warn';
+          pgBadge.textContent = 'Enabled (Not Connected)';
+        }
+        el('dbPgTarget').textContent = pg.status && pg.status.target ? pg.status.target : 'Not active';
+
+        el('dbPgEnabled').checked = Boolean(pg.enabled);
+        el('dbPgMode').value = pg.mode || 'connectionString';
+        el('dbPgConnStr').value = '';
+        el('dbPgConnStrHint').textContent = pg.hasConnectionString
+          ? 'Current (masked): ' + pg.connectionStringMasked
+          : 'No connection URI stored yet.';
+        el('dbPgHost').value = pg.host || '127.0.0.1';
+        el('dbPgPort').value = String(pg.port || 5432);
+        el('dbPgUser').value = pg.user || '';
+        el('dbPgPassword').value = '';
+        el('dbPgPasswordHint').textContent = pg.hasPassword ? 'Password is set (leave blank to keep).' : 'No password stored.';
+        el('dbPgDatabase').value = pg.database || '';
+        el('dbPgSsl').checked = Boolean(pg.ssl);
+        el('dbPgRejectUnauthorized').checked = Boolean(pg.rejectUnauthorized);
+        el('dbPgAllowedTables').value = (pg.allowedTables || []).join(', ');
+        syncPgModeUI();
       }
 
       async function loadAllData() {
@@ -1171,6 +1305,33 @@
         return payload;
       }
 
+      function buildPgPayload() {
+        const mode = el('dbPgMode').value;
+        const payload = {
+          enabled: el('dbPgEnabled').checked,
+          mode,
+          ssl: el('dbPgSsl').checked,
+          rejectUnauthorized: el('dbPgRejectUnauthorized').checked,
+          allowedTables: parseListInput(el('dbPgAllowedTables').value),
+        };
+        if (mode === 'connectionString') {
+          const conn = el('dbPgConnStr').value.trim();
+          if (conn) {
+            payload.connectionString = conn;
+          }
+        } else {
+          payload.host = el('dbPgHost').value.trim();
+          payload.port = Number.parseInt(el('dbPgPort').value, 10) || 5432;
+          payload.user = el('dbPgUser').value.trim();
+          const pwd = el('dbPgPassword').value;
+          if (pwd) {
+            payload.password = pwd;
+          }
+          payload.database = el('dbPgDatabase').value.trim();
+        }
+        return payload;
+      }
+
       function buildMongoPayload() {
         const mode = el('dbMongoMode').value;
         const payload = {
@@ -1194,6 +1355,33 @@
           }
           payload.database = el('dbMongoDatabase').value.trim();
           payload.authSource = el('dbMongoAuthSource').value.trim() || 'admin';
+        }
+        return payload;
+      }
+
+      function buildPgPayload() {
+        const mode = el('dbPgMode').value;
+        const payload = {
+          enabled: el('dbPgEnabled').checked,
+          mode,
+          ssl: el('dbPgSsl').checked,
+          rejectUnauthorized: el('dbPgRejectUnauthorized').checked,
+          allowedTables: parseListInput(el('dbPgAllowedTables').value),
+        };
+        if (mode === 'connectionString') {
+          const conn = el('dbPgConnStr').value.trim();
+          if (conn) {
+            payload.connectionString = conn;
+          }
+        } else {
+          payload.host = el('dbPgHost').value.trim();
+          payload.port = Number.parseInt(el('dbPgPort').value, 10) || 5432;
+          payload.user = el('dbPgUser').value.trim();
+          const pwd = el('dbPgPassword').value;
+          if (pwd) {
+            payload.password = pwd;
+          }
+          payload.database = el('dbPgDatabase').value.trim();
         }
         return payload;
       }
@@ -1396,6 +1584,7 @@
 
       el('dbMssqlMode').addEventListener('change', syncMssqlModeUI);
       el('dbMongoMode').addEventListener('change', syncMongoModeUI);
+      el('dbPgMode').addEventListener('change', syncPgModeUI);
 
       el('dbMssqlTestBtn').addEventListener('click', async () => {
         const btn = el('dbMssqlTestBtn');
@@ -1459,6 +1648,40 @@
           el('dbMongoTestResult').classList.add('hidden');
           await loadDatabases();
           showToast('Saved & applied MongoDB config', 'ok');
+          setTimeout(() => loadDatabases().catch(() => undefined), 1500);
+        } catch (err) {
+          showToast(err.message, 'err');
+        }
+      });
+
+      el('dbPgTestBtn').addEventListener('click', async () => {
+        const btn = el('dbPgTestBtn');
+        btn.disabled = true;
+        btn.textContent = 'Testing...';
+        try {
+          const res = await apiFetch('/admin/api/databases/pg/test', {
+            method: 'POST',
+            body: JSON.stringify(buildPgPayload()),
+          });
+          showTestBanner('dbPgTestResult', res);
+        } catch (err) {
+          showTestBanner('dbPgTestResult', { ok: false, error: err.message });
+        } finally {
+          btn.disabled = false;
+          btn.textContent = 'Test Connection';
+        }
+      });
+
+      el('dbPgForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try {
+          await apiFetch('/admin/api/databases/pg', {
+            method: 'PUT',
+            body: JSON.stringify(buildPgPayload()),
+          });
+          el('dbPgTestResult').classList.add('hidden');
+          await loadDatabases();
+          showToast('Saved & applied PostgreSQL config', 'ok');
           setTimeout(() => loadDatabases().catch(() => undefined), 1500);
         } catch (err) {
           showToast(err.message, 'err');

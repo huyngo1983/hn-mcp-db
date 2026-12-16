@@ -1,4 +1,4 @@
-### Database MCP Server (SQL Server + MongoDB) - HTTP Test Suite
+### Database MCP Server (SQL Server + MongoDB + PostgreSQL) - HTTP Test Suite
 ### Compatible with VS Code "REST Client" extension (humao.rest-client) & JetBrains HTTP Client.
 ### Tip: Click "Send Request" above any block below.
 
@@ -9,6 +9,8 @@
 @schema = dbo
 @table = User
 @mongoCollection = users
+@pgSchema = public
+@pgTable = users
 
 ### 1. Health check (shows enabled providers and connection status)
 GET {{baseUrl}}/health
@@ -342,6 +344,83 @@ Accept: application/json, text/event-stream
         { "$match": {} },
         { "$out": "hacked_collection" }
       ]
+    }
+  }
+}
+
+# ==============================================================================
+# PostgreSQL Tools (pg_*) - enabled when pg.enabled = true in data/databases.json
+# ==============================================================================
+
+### 24. PostgreSQL: pg_list_tables
+POST {{baseUrl}}/mcp
+Authorization: Bearer {{apiKey}}
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{
+  "jsonrpc": "2.0",
+  "id": 24,
+  "method": "tools/call",
+  "params": {
+    "name": "pg_list_tables",
+    "arguments": {
+      "schema": "{{pgSchema}}"
+    }
+  }
+}
+
+### 25. PostgreSQL: pg_describe_table
+POST {{baseUrl}}/mcp
+Authorization: Bearer {{apiKey}}
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{
+  "jsonrpc": "2.0",
+  "id": 25,
+  "method": "tools/call",
+  "params": {
+    "name": "pg_describe_table",
+    "arguments": {
+      "schema": "{{pgSchema}}",
+      "table": "{{pgTable}}"
+    }
+  }
+}
+
+### 26. PostgreSQL: pg_run_select_query (valid read-only SELECT)
+POST {{baseUrl}}/mcp
+Authorization: Bearer {{apiKey}}
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{
+  "jsonrpc": "2.0",
+  "id": 26,
+  "method": "tools/call",
+  "params": {
+    "name": "pg_run_select_query",
+    "arguments": {
+      "query": "SELECT current_database() AS current_db, version() AS pg_version"
+    }
+  }
+}
+
+### 27. PostgreSQL: pg_run_select_query (security check - expects Query rejected)
+POST {{baseUrl}}/mcp
+Authorization: Bearer {{apiKey}}
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{
+  "jsonrpc": "2.0",
+  "id": 27,
+  "method": "tools/call",
+  "params": {
+    "name": "pg_run_select_query",
+    "arguments": {
+      "query": "SELECT 1; DROP TABLE users"
     }
   }
 }

@@ -15,6 +15,7 @@ import {
   type DatabaseManager,
   type MongoSettingsPatch,
   type MssqlSettingsPatch,
+  type PgSettingsPatch,
 } from './db/index.js';
 
 const ADMIN_SESSION_COOKIE = 'hn_mcp_admin_session';
@@ -258,6 +259,26 @@ function parseMongoPatch(body: Record<string, unknown>): MongoSettingsPatch {
   };
 }
 
+function parsePgPatch(body: Record<string, unknown>): PgSettingsPatch {
+  const modeRaw = asOptionalString(body.mode);
+  const mode = modeRaw === 'connectionString' || modeRaw === 'params' ? modeRaw : undefined;
+  return {
+    enabled: asOptionalBoolean(body.enabled),
+    mode,
+    connectionString: asOptionalString(body.connectionString),
+    clearConnectionString: asOptionalBoolean(body.clearConnectionString),
+    host: asOptionalString(body.host),
+    port: asOptionalNumber(body.port),
+    user: asOptionalString(body.user),
+    password: asOptionalString(body.password),
+    clearPassword: asOptionalBoolean(body.clearPassword),
+    database: asOptionalString(body.database),
+    ssl: asOptionalBoolean(body.ssl),
+    rejectUnauthorized: asOptionalBoolean(body.rejectUnauthorized),
+    allowedTables: asOptionalStringArray(body.allowedTables),
+  };
+}
+
 export function registerAdminRoutes(
   app: Express,
   config: AppConfig,
@@ -464,7 +485,7 @@ export function registerAdminRoutes(
     },
   );
 
-  // 7. Database Configurations (MSSQL & MongoDB) with hot-reload and connection test
+  // 7. Database Configurations (MSSQL, MongoDB & PostgreSQL) with hot-reload and connection test
   app.get('/admin/api/databases', requireAdminSession, (_req: Request, res: Response) => {
     res.status(200).json(databaseManager.getMaskedConfig());
   });
@@ -489,6 +510,16 @@ export function registerAdminRoutes(
     }
   });
 
+  app.put('/admin/api/databases/pg', requireAdminSession, async (req: Request, res: Response) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const pg = await databaseManager.updatePg(parsePgPatch(body));
+      res.status(200).json({ pg });
+    } catch (error) {
+      handleAdminError(res, error);
+    }
+  });
+
   app.post(
     '/admin/api/databases/mssql/test',
     requireAdminSession,
@@ -505,6 +536,16 @@ export function registerAdminRoutes(
     async (req: Request, res: Response) => {
       const body = (req.body ?? {}) as Record<string, unknown>;
       const result = await databaseManager.testMongo(parseMongoPatch(body));
+      res.status(200).json(result);
+    },
+  );
+
+  app.post(
+    '/admin/api/databases/pg/test',
+    requireAdminSession,
+    async (req: Request, res: Response) => {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const result = await databaseManager.testPg(parsePgPatch(body));
       res.status(200).json(result);
     },
   );

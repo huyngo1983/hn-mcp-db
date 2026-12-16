@@ -1,5 +1,6 @@
 import sql from 'mssql';
 import type { DbConfig } from './index.js';
+import { executeWithQueryLog } from './logger.js';
 
 export interface TableInfoRow {
   TABLE_SCHEMA: string;
@@ -236,32 +237,41 @@ export class SqlServerClient {
   }
 
   async listTables(schema?: string): Promise<TableInfoRow[]> {
-    const pool = await this.getPool();
-    const request = pool.request();
-
     let query = `
       SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE
       FROM INFORMATION_SCHEMA.TABLES
     `;
     if (schema) {
-      request.input('schema', sql.NVarChar(128), schema);
       query += ' WHERE TABLE_SCHEMA = @schema';
     }
     query += ' ORDER BY TABLE_SCHEMA, TABLE_NAME';
 
-    const result = await request.query<TableInfoRow>(query);
-    return result.recordset.filter((row) =>
-      this.isTableAllowed(row.TABLE_SCHEMA, row.TABLE_NAME),
+    return executeWithQueryLog(
+      {
+        provider: 'mssql',
+        target: this.targetDescription,
+        operation: 'listTables',
+        query,
+        ...(schema ? { params: { schema } } : {}),
+        getResultCount: (rows) => rows.length,
+      },
+      async () => {
+        const pool = await this.getPool();
+        const request = pool.request();
+        if (schema) {
+          request.input('schema', sql.NVarChar(128), schema);
+        }
+
+        const result = await request.query<TableInfoRow>(query);
+        return result.recordset.filter((row) =>
+          this.isTableAllowed(row.TABLE_SCHEMA, row.TABLE_NAME),
+        );
+      },
     );
   }
 
   async describeTable(schema: string, table: string): Promise<ColumnInfoRow[]> {
-    const pool = await this.getPool();
-    const request = pool.request();
-    request.input('schema', sql.NVarChar(128), schema);
-    request.input('table', sql.NVarChar(128), table);
-
-    const result = await request.query<ColumnInfoRow>(`
+    const query = `
       SELECT
         c.COLUMN_NAME,
         c.DATA_TYPE,
@@ -290,35 +300,65 @@ export class SqlServerClient {
       WHERE c.TABLE_SCHEMA = @schema
         AND c.TABLE_NAME = @table
       ORDER BY c.ORDINAL_POSITION
-    `);
+    `;
 
-    return result.recordset;
+    return executeWithQueryLog(
+      {
+        provider: 'mssql',
+        target: this.targetDescription,
+        operation: 'describeTable',
+        query,
+        params: { schema, table },
+        getResultCount: (rows) => rows.length,
+      },
+      async () => {
+        const pool = await this.getPool();
+        const request = pool.request();
+        request.input('schema', sql.NVarChar(128), schema);
+        request.input('table', sql.NVarChar(128), table);
+
+        const result = await request.query<ColumnInfoRow>(query);
+        return result.recordset;
+      },
+    );
   }
 
   async runSelectQuery(rawQuery: string): Promise<SelectQueryResult> {
     const validatedQuery = validateReadOnlySqlQuery(rawQuery);
-    const pool = await this.getPool();
 
-    const batch = `
-      BEGIN TRY
-        SET ROWCOUNT ${MAX_SELECT_ROWS};
-        ${validatedQuery};
-        SET ROWCOUNT 0;
-      END TRY
-      BEGIN CATCH
-        SET ROWCOUNT 0;
-        THROW;
-      END CATCH;
-    `;
+    return executeWithQueryLog(
+      {
+        provider: 'mssql',
+        target: this.targetDescription,
+        operation: 'runSelectQuery',
+        query: validatedQuery,
+        getResultCount: (res) => res.rowCount,
+      },
+      async () => {
+        const pool = await this.getPool();
 
-    const result = await pool.request().query<Record<string, unknown>>(batch);
-    const rows = result.recordset ?? [];
+        const batch = `
+          BEGIN TRY
+            SET ROWCOUNT ${MAX_SELECT_ROWS};
+            ${validatedQuery};
+            SET ROWCOUNT 0;
+          END TRY
+          BEGIN CATCH
+            SET ROWCOUNT 0;
+            THROW;
+          END CATCH;
+        `;
 
-    return {
-      rowCount: rows.length,
-      maxRowsLimit: MAX_SELECT_ROWS,
-      truncated: rows.length >= MAX_SELECT_ROWS,
-      rows,
-    };
+        const result = await pool.request().query<Record<string, unknown>>(batch);
+        const rows = result.recordset ?? [];
+
+        return {
+          rowCount: rows.length,
+          maxRowsLimit: MAX_SELECT_ROWS,
+          truncated: rows.length >= MAX_SELECT_ROWS,
+          rows,
+        };
+      },
+    );
   }
 }

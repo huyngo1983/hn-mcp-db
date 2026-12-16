@@ -4,6 +4,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { AccountStore } from '../accounts.js';
 import type { AppConfig } from '../config.js';
 import type { MongoDbClient } from '../db/mongo.js';
+import type { PostgresClient } from '../db/pg.js';
 import type { SqlServerClient } from '../db/sql.js';
 import { verifyAccessToken } from '../oauth.js';
 import {
@@ -13,10 +14,12 @@ import {
 } from './context.js';
 import { registerMongodbTools } from './mongodb.js';
 import { registerMssqlTools } from './mssql.js';
+import { registerPgTools } from './pg.js';
 
 export interface McpDataClients {
   sqlClient?: SqlServerClient;
   mongoClient?: MongoDbClient;
+  pgClient?: PostgresClient;
 }
 
 export function createMcpServer(clients: McpDataClients): McpServer {
@@ -31,6 +34,10 @@ export function createMcpServer(clients: McpDataClients): McpServer {
 
   if (clients.mongoClient) {
     registerMongodbTools(server, clients.mongoClient);
+  }
+
+  if (clients.pgClient) {
+    registerPgTools(server, clients.pgClient);
   }
 
   return server;
