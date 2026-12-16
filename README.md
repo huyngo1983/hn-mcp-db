@@ -40,7 +40,7 @@ src/
 ├── admin.ts                 # /admin Management UI & CRUD API routes
 ├── oauth.ts                 # Self-hosted OAuth 2.1 + PKCE (using data/oauthApprovedPage.html)
 ├── db/
-│   ├── manager.ts           # Zod-validated DatabaseManager (data/databases.json), hot-reload & connection testing
+│   ├── index.ts             # Zod-validated DatabaseManager (data/databases.json), hot-reload & connection testing
 │   ├── sql.ts               # SQL Server connection pool & read-only client
 │   └── mongo.ts             # MongoDB connection pool & read-only client
 └── mcp/
@@ -48,6 +48,8 @@ src/
     ├── context.ts           # AsyncLocalStorage request context & audit logging
     ├── mssql.ts             # Registers mssql_* tools
     └── mongodb.ts           # Registers mongo_* tools
+
+deploy-vps-guide.md          # Step-by-step VPS deployment guide (Docker + NPM)
 ```
 
 ---
@@ -123,29 +125,22 @@ pm2 save
 
 ---
 
-## 3. Deploying to a VPS with Docker + Nginx HTTPS
+## 3. Deploying to a VPS with Docker + Nginx Proxy Manager (NPM)
 
-### Step 1: Build & start the container
+`docker-compose.yml` uses `expose: ["3100"]` (no host port bound), attaches to your external NPM Docker network (`NPM_NETWORK`, default `proxy`), mounts `./data:/app/data`, and includes `host.docker.internal` to reach databases running on the VPS host.
 
-```bash
-docker compose up -d --build
-docker compose logs -f
-```
+1. Fix `./data` ownership for the container's `node` user (`UID 1000`):
+   ```bash
+   sudo chown -R 1000:1000 ./data
+   ```
+2. Build & start the container:
+   ```bash
+   docker compose up -d --build
+   docker compose logs -f
+   ```
+3. Follow [`deploy-vps-guide.md`](./deploy-vps-guide.md) to configure the NPM Proxy Host (`http://hn-mcp-db:3100`), SSL, and the `location /mcp` `proxy_buffering off;` rule.
 
-The container binds only to `127.0.0.1:3100` (not exposed directly to the internet) and includes `host.docker.internal` to connect to databases running on the VPS host.
-
-### Step 2: Configure Nginx Reverse Proxy & SSL (Let's Encrypt)
-
-1. Copy `nginx.conf.example` to `/etc/nginx/sites-available/hn-mcp-db` and replace `mcp.example.com` with your domain.
-2. Create the symlink and issue an HTTPS certificate with Certbot:
-
-```bash
-sudo ln -s /etc/nginx/sites-available/hn-mcp-db /etc/nginx/sites-enabled/
-sudo nginx -t && sudo systemctl reload nginx
-sudo certbot --nginx -d mcp.example.com
-```
-
-> Note: The `location /mcp` block in `nginx.conf.example` sets `proxy_buffering off;` so Streamable HTTP works reliably.
+> If you use host-level Nginx + Certbot instead of NPM, see [`nginx.conf.example`](./nginx.conf.example) and map `127.0.0.1:3100:3100` in `docker-compose.yml`.
 
 ---
 
@@ -225,15 +220,15 @@ curl -i -X GET "$BASE_URL/mcp"
 curl -i -X DELETE "$BASE_URL/mcp"
 ```
 
-### 5.4. Call `tools/list` and `mssql_list_tables` using `MCP_API_KEY`
+### 5.4. Call `tools/list` and `mssql_list_tables` using an API key
 
 ```bash
 BASE_URL="http://127.0.0.1:3100"
-MCP_API_KEY="your_mcp_api_key_here"
+API_KEY="your_api_key_from_accounts_json"
 
 # 1) List all registered tools
 curl -sS -X POST "$BASE_URL/mcp" \
-  -H "Authorization: Bearer $MCP_API_KEY" \
+  -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
   -d '{
@@ -245,7 +240,7 @@ curl -sS -X POST "$BASE_URL/mcp" \
 
 # 2) Call mssql_list_tables (or mongo_list_collections if mongo is enabled)
 curl -sS -X POST "$BASE_URL/mcp" \
-  -H "Authorization: Bearer $MCP_API_KEY" \
+  -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
   -d '{
