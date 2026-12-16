@@ -1,0 +1,31 @@
+{
+  "name": "hn-mcp-db",
+  "version": "1.0.0",
+  "description": "Read-only SQL Server MCP Server over Streamable HTTP with self-hosted OAuth 2.1 + PKCE for Gemini Web App and MCP clients",
+  "type": "module",
+  "main": "dist/index.js",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "dotenv": "^17.2.0",
+    "express": "^5.2.1",
+    "mongodb": "^6.15.0",
+    "mssql": "^12.8.4",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/mssql": "^9.1.5",
+    "@types/node": "^22.15.0",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3"
+  }
+}

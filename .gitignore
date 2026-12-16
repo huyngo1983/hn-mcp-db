@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.env
+.env.local
+.env.*.local
+*.log
+npm-debug.log*
+.DS_Store
+data/accounts.json
+data/accounts.json.tmp
+data/databases.json
+data/databases.json.tmp

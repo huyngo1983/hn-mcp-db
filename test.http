@@ -1,0 +1,347 @@
+### Database MCP Server (SQL Server + MongoDB) - HTTP Test Suite
+### Compatible with VS Code "REST Client" extension (humao.rest-client) & JetBrains HTTP Client.
+### Tip: Click "Send Request" above any block below.
+
+@baseUrl = http://127.0.0.1:3100
+# Paste an enabled API key from data/accounts.json (apiKeys[].key)
+@apiKey = replace-with-api-key-from-data-accounts-json
+@adminPassword = {{$dotenv ADMIN_PASSWORD}}
+@schema = dbo
+@table = User
+@mongoCollection = users
+
+### 1. Health check (shows enabled providers and connection status)
+GET {{baseUrl}}/health
+
+### 2. OAuth Protected Resource Metadata (RFC 9728)
+GET {{baseUrl}}/.well-known/oauth-protected-resource
+
+### 3. OAuth Protected Resource Metadata (/mcp alias)
+GET {{baseUrl}}/.well-known/oauth-protected-resource/mcp
+
+### 4. OAuth Authorization Server Metadata (RFC 8414)
+GET {{baseUrl}}/.well-known/oauth-authorization-server
+
+### 5. OAuth Dynamic Client Registration (disabled - expects HTTP 403 registration_not_supported)
+POST {{baseUrl}}/oauth/register
+Content-Type: application/json
+
+{
+  "client_name": "Local HTTP Test Client",
+  "redirect_uris": [
+    "https://gemini.google.com/callback"
+  ]
+}
+
+### 5b. Admin Management UI login (sets HttpOnly session cookie)
+POST {{baseUrl}}/admin/login
+Content-Type: application/json
+
+{
+  "password": "{{adminPassword}}"
+}
+
+### 5c. Admin Management API: List accounts (requires valid session cookie from 5b)
+GET {{baseUrl}}/admin/api/accounts
+
+### 6. POST /mcp without Authorization (expects HTTP 401 + WWW-Authenticate header)
+POST {{baseUrl}}/mcp
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/list",
+  "params": {}
+}
+
+### 7. GET /mcp (stateless mode expects HTTP 405 JSON-RPC)
+GET {{baseUrl}}/mcp
+
+### 8. DELETE /mcp (stateless mode expects HTTP 405 JSON-RPC)
+DELETE {{baseUrl}}/mcp
+
+### 9. MCP initialize handshake
+POST {{baseUrl}}/mcp
+Authorization: Bearer {{apiKey}}
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "initialize",
+  "params": {
+    "protocolVersion": "2025-03-26",
+    "capabilities": {},
+    "clientInfo": {
+      "name": "rest-client",
+      "version": "1.0.0"
+    }
+  }
+}
+
+### 10. MCP tools/list (returns mssql_* and/or mongo_* tools based on MCP_PROVIDERS)
+POST {{baseUrl}}/mcp
+Authorization: Bearer {{apiKey}}
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{
+  "jsonrpc": "2.0",
+  "id": 2,
+  "method": "tools/list",
+  "params": {}
+}
+
+# ==============================================================================
+# SQL Server Tools (mssql_*) - enabled when MCP_PROVIDERS includes mssql
+# ==============================================================================
+
+### 11. MSSQL: mssql_list_tables (all tables)
+POST {{baseUrl}}/mcp
+Authorization: Bearer {{apiKey}}
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{
+  "jsonrpc": "2.0",
+  "id": 11,
+  "method": "tools/call",
+  "params": {
+    "name": "mssql_list_tables",
+    "arguments": {}
+  }
+}
+
+### 12. MSSQL: mssql_list_tables (filtered by schema)
+POST {{baseUrl}}/mcp
+Authorization: Bearer {{apiKey}}
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{
+  "jsonrpc": "2.0",
+  "id": 12,
+  "method": "tools/call",
+  "params": {
+    "name": "mssql_list_tables",
+    "arguments": {
+      "schema": "{{schema}}"
+    }
+  }
+}
+
+### 13. MSSQL: mssql_describe_table
+POST {{baseUrl}}/mcp
+Authorization: Bearer {{apiKey}}
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{
+  "jsonrpc": "2.0",
+  "id": 13,
+  "method": "tools/call",
+  "params": {
+    "name": "mssql_describe_table",
+    "arguments": {
+      "schema": "{{schema}}",
+      "table": "{{table}}"
+    }
+  }
+}
+
+### 14. MSSQL: mssql_run_select_query (valid read-only SELECT)
+POST {{baseUrl}}/mcp
+Authorization: Bearer {{apiKey}}
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{
+  "jsonrpc": "2.0",
+  "id": 14,
+  "method": "tools/call",
+  "params": {
+    "name": "mssql_run_select_query",
+    "arguments": {
+      "query": "SELECT DB_NAME() AS current_db, @@VERSION AS sql_version"
+    }
+  }
+}
+
+### 15. MSSQL: mssql_run_select_query (security check - expects Query rejected)
+POST {{baseUrl}}/mcp
+Authorization: Bearer {{apiKey}}
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{
+  "jsonrpc": "2.0",
+  "id": 15,
+  "method": "tools/call",
+  "params": {
+    "name": "mssql_run_select_query",
+    "arguments": {
+      "query": "SELECT 1; DROP TABLE Users"
+    }
+  }
+}
+
+# ==============================================================================
+# MongoDB Tools (mongo_*) - enabled when MCP_PROVIDERS includes mongo
+# ==============================================================================
+
+### 16. MongoDB: mongo_list_collections
+POST {{baseUrl}}/mcp
+Authorization: Bearer {{apiKey}}
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{
+  "jsonrpc": "2.0",
+  "id": 16,
+  "method": "tools/call",
+  "params": {
+    "name": "mongo_list_collections",
+    "arguments": {}
+  }
+}
+
+### 17. MongoDB: mongo_describe_collection
+POST {{baseUrl}}/mcp
+Authorization: Bearer {{apiKey}}
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{
+  "jsonrpc": "2.0",
+  "id": 17,
+  "method": "tools/call",
+  "params": {
+    "name": "mongo_describe_collection",
+    "arguments": {
+      "collection": "{{mongoCollection}}",
+      "sampleSize": 20
+    }
+  }
+}
+
+### 18. MongoDB: mongo_find
+POST {{baseUrl}}/mcp
+Authorization: Bearer {{apiKey}}
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{
+  "jsonrpc": "2.0",
+  "id": 18,
+  "method": "tools/call",
+  "params": {
+    "name": "mongo_find",
+    "arguments": {
+      "collection": "{{mongoCollection}}",
+      "filter": {},
+      "limit": 10
+    }
+  }
+}
+
+### 19. MongoDB: mongo_count_documents
+POST {{baseUrl}}/mcp
+Authorization: Bearer {{apiKey}}
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{
+  "jsonrpc": "2.0",
+  "id": 19,
+  "method": "tools/call",
+  "params": {
+    "name": "mongo_count_documents",
+    "arguments": {
+      "collection": "{{mongoCollection}}",
+      "filter": {}
+    }
+  }
+}
+
+### 20. MongoDB: mongo_distinct
+POST {{baseUrl}}/mcp
+Authorization: Bearer {{apiKey}}
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{
+  "jsonrpc": "2.0",
+  "id": 20,
+  "method": "tools/call",
+  "params": {
+    "name": "mongo_distinct",
+    "arguments": {
+      "collection": "{{mongoCollection}}",
+      "field": "_id"
+    }
+  }
+}
+
+### 21. MongoDB: mongo_list_indexes
+POST {{baseUrl}}/mcp
+Authorization: Bearer {{apiKey}}
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{
+  "jsonrpc": "2.0",
+  "id": 21,
+  "method": "tools/call",
+  "params": {
+    "name": "mongo_list_indexes",
+    "arguments": {
+      "collection": "{{mongoCollection}}"
+    }
+  }
+}
+
+### 22. MongoDB: mongo_aggregate (valid read-only pipeline)
+POST {{baseUrl}}/mcp
+Authorization: Bearer {{apiKey}}
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{
+  "jsonrpc": "2.0",
+  "id": 22,
+  "method": "tools/call",
+  "params": {
+    "name": "mongo_aggregate",
+    "arguments": {
+      "collection": "{{mongoCollection}}",
+      "pipeline": [
+        { "$limit": 5 }
+      ]
+    }
+  }
+}
+
+### 23. MongoDB: mongo_aggregate (security check - expects Query rejected for $out)
+POST {{baseUrl}}/mcp
+Authorization: Bearer {{apiKey}}
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{
+  "jsonrpc": "2.0",
+  "id": 23,
+  "method": "tools/call",
+  "params": {
+    "name": "mongo_aggregate",
+    "arguments": {
+      "collection": "{{mongoCollection}}",
+      "pipeline": [
+        { "$match": {} },
+        { "$out": "hacked_collection" }
+      ]
+    }
+  }
+}

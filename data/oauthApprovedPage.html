@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Authorize Database MCP</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --danger-bg: rgba(239, 68, 68, 0.14);
+      --danger-text: #fca5a5;
+      --danger-border: rgba(239, 68, 68, 0.4);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 20px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    .card {
+      width: 100%;
+      max-width: 440px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 28px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 1.25rem;
+      font-weight: 600;
+    }
+    p.subtitle {
+      margin: 0 0 20px;
+      font-size: 0.9rem;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+    .meta {
+      background: rgba(15, 23, 42, 0.6);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      margin-bottom: 20px;
+      font-size: 0.85rem;
+    }
+    .meta-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 4px 0;
+    }
+    .meta-label { color: var(--muted); flex-shrink: 0; }
+    .meta-value {
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      word-break: break-all;
+      text-align: right;
+    }
+    .error {
+      background: var(--danger-bg);
+      color: var(--danger-text);
+      border: 1px solid var(--danger-border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      margin-bottom: 16px;
+      font-size: 0.875rem;
+    }
+    label {
+      display: block;
+      font-size: 0.875rem;
+      font-weight: 500;
+      margin-bottom: 8px;
+    }
+    input[type="password"] {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #0f172a;
+      color: var(--text);
+      font-size: 0.95rem;
+      margin-bottom: 18px;
+    }
+    input[type="password"]:focus {
+      outline: 2px solid var(--accent);
+      border-color: var(--accent);
+    }
+    .actions {
+      display: flex;
+      gap: 10px;
+    }
+    button {
+      flex: 1;
+      padding: 10px 16px;
+      border-radius: 8px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+      border: none;
+    }
+    .btn-primary {
+      background: var(--accent);
+      color: #fff;
+    }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-secondary {
+      background: transparent;
+      color: var(--muted);
+      border: 1px solid var(--border);
+    }
+    .btn-secondary:hover { color: var(--text); border-color: #64748b; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1>Authorize Database MCP</h1>
+    <p class="subtitle">An AI client is requesting read-only access to your Database MCP endpoints. Enter your approval password to continue.</p>
+    <div class="meta">
+      <div class="meta-row">
+        <span class="meta-label">Account</span>
+        <span class="meta-value">{{CLIENT_NAME}}</span>
+      </div>
+      <div class="meta-row">
+        <span class="meta-label">Client ID</span>
+        <span class="meta-value">{{CLIENT_ID}}</span>
+      </div>
+      <div class="meta-row">
+        <span class="meta-label">Scope</span>
+        <span class="meta-value">{{SCOPE}}</span>
+      </div>
+      <div class="meta-row">
+        <span class="meta-label">Redirect</span>
+        <span class="meta-value">{{REDIRECT_URI}}</span>
+      </div>
+    </div>
+    {{ERROR_BLOCK}}
+    <form method="POST" action="/oauth/authorize" autocomplete="off">
+      <input type="hidden" name="client_id" value="{{CLIENT_ID}}" />
+      <input type="hidden" name="redirect_uri" value="{{REDIRECT_URI}}" />
+      <input type="hidden" name="state" value="{{STATE}}" />
+      <input type="hidden" name="code_challenge" value="{{CODE_CHALLENGE}}" />
+      <input type="hidden" name="code_challenge_method" value="{{CODE_CHALLENGE_METHOD}}" />
+      <input type="hidden" name="scope" value="{{SCOPE}}" />
+      <input type="hidden" name="resource" value="{{RESOURCE}}" />
+      <input type="hidden" name="response_type" value="{{RESPONSE_TYPE}}" />
+
+      <label for="approval_password">Approval Password</label>
+      <input
+        id="approval_password"
+        name="password"
+        type="password"
+        required
+        autofocus
+        placeholder="Enter your approval password"
+      />
+      <div class="actions">
+        <button class="btn-secondary" type="submit" name="decision" value="deny" formnovalidate>Deny</button>
+        <button class="btn-primary" type="submit" name="decision" value="approve">Approve Access</button>
+      </div>
+    </form>
+  </main>
+</body>
+</html>

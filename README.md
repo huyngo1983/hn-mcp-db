@@ -1,0 +1,262 @@
+# Database MCP Server (SQL Server + MongoDB | Express + TypeScript + Self-Hosted OAuth 2.1 PKCE)
+
+A read-only, multi-database MCP Server (**Microsoft SQL Server** & **MongoDB**, easily extensible for `pg_`, etc.) built with Node.js 22+ & TypeScript (ESM, strict mode). It uses **Streamable HTTP** in **Stateless** mode (`/mcp`) with built-in self-hosted **OAuth 2.1 + PKCE** to connect directly to **Gemini Web App (`gemini.google.com`)**, **Antigravity**, **Cursor**, **VS Code**, and **Claude**.
+
+## Key Features
+
+- **Dynamic Database Configuration via `data/databases.json`** (`mssql`, `mongo`, or both), with live hot-reload and connection testing from `/admin`.
+- **3 Read-Only MCP Tools for SQL Server (`mssql_*`)**:
+  - `mssql_list_tables`: Lists `TABLE_SCHEMA`, `TABLE_NAME`, `TABLE_TYPE` from `INFORMATION_SCHEMA.TABLES` (supports table filtering via `allowedTables` in `data/databases.json`).
+  - `mssql_describe_table`: Returns column definitions (`DATA_TYPE`, length, `IS_NULLABLE`, `IS_PRIMARY_KEY`).
+  - `mssql_run_select_query`: Allows only `SELECT` / `WITH` queries; blocks `;`, SQL comments (`--`, `/* */`), and all write/DDL keywords; automatically caps results at **100 rows** using `SET ROWCOUNT 100` and resets `SET ROWCOUNT 0`.
+- **7 Read-Only MCP Tools for MongoDB (`mongo_*`)**:
+  - `mongo_list_collections`: Lists collections and views in the database (supports filtering via `allowedCollections` in `data/databases.json`).
+  - `mongo_describe_collection`: Infers schema (fields, data types, presence percentage) by sampling up to 100 documents, plus `estimatedDocumentCount` and index definitions.
+  - `mongo_find`: Executes `find()` queries with `filter`, `projection`, `sort`, `skip`, and `limit` (capped at 100 documents); blocks `$where`, `$function`, and `$accumulator`.
+  - `mongo_aggregate`: Runs read-only aggregation pipelines; blocks `$out`, `$merge`, and JS operators (`$where`, `$function`, `$accumulator`) at any nesting level; automatically caps results at 100 documents.
+  - `mongo_count_documents`: Counts documents matching an optional filter.
+  - `mongo_distinct`: Returns distinct values for a specified field (capped at 100 values).
+  - `mongo_list_indexes`: Lists all indexes on a collection.
+- **Dual Authentication via `data/accounts.json`**:
+  - **Self-hosted OAuth 2.1 + PKCE (`S256`)** for Gemini Web App and AI clients supporting MCP Authorization (per-client `approvalPassword`, optional `clientSecret`, and `HMAC-SHA256` tokens).
+  - **API Keys (`apiKeys[]`)** verified with `crypto.timingSafeEqual` (convenient for Antigravity, Cursor, VS Code, and `curl` testing), supporting enable/disable and optional expiration.
+- **Built-in Admin Management UI (`/admin`)**: Authenticated via `ADMIN_PASSWORD` in `.env` for managing `data/accounts.json` and `data/databases.json` (including Test Connection and live pool hot-reload).
+
+## Directory Structure
+
+```text
+data/
+├── accounts.example.json    # Tracked template for data/accounts.json
+├── accounts.json            # Git-ignored runtime API keys & OAuth clients
+├── databases.example.json   # Tracked template for data/databases.json
+├── databases.json           # Git-ignored runtime SQL Server & MongoDB configs
+├── oauthApprovedPage.html   # External HTML template for /oauth/authorize
+└── adminPage.html           # External HTML template for /admin UI
+
+src/
+├── index.ts                 # Express entry point, CORS, /health, lifecycle & graceful shutdown
+├── config.ts                # Env validation (Server, OAuth, AdminConfig)
+├── accounts.ts              # Zod-validated AccountStore (data/accounts.json) with atomic writes
+├── admin.ts                 # /admin Management UI & CRUD API routes
+├── oauth.ts                 # Self-hosted OAuth 2.1 + PKCE (using data/oauthApprovedPage.html)
+├── db/
+│   ├── manager.ts           # Zod-validated DatabaseManager (data/databases.json), hot-reload & connection testing
+│   ├── sql.ts               # SQL Server connection pool & read-only client
+│   └── mongo.ts             # MongoDB connection pool & read-only client
+└── mcp/
+    ├── index.ts             # /mcp routes, Bearer/OAuth middleware, McpServer factory
+    ├── context.ts           # AsyncLocalStorage request context & audit logging
+    ├── mssql.ts             # Registers mssql_* tools
+    └── mongodb.ts           # Registers mongo_* tools
+```
+
+---
+
+## 1. Environment & JSON Configuration (`.env` + `data/accounts.json` + `data/databases.json`)
+
+Copy the templates and update with your actual values:
+
+```bash
+cp .env.example .env
+cp data/accounts.example.json data/accounts.json
+cp data/databases.example.json data/databases.json
+```
+
+> **Important:** The server fails fast on startup if `data/accounts.json`, `data/databases.json`, `data/oauthApprovedPage.html`, or `data/adminPage.html` (when `/admin` is enabled) is missing or invalid.
+
+Generate random secrets for `OAUTH_TOKEN_SECRET` and API keys / client secrets:
+
+```bash
+openssl rand -hex 32
+```
+
+Key environment variables in `.env`:
+
+| Variable | Required | Description |
+| --- | --- | --- |
+| `HOST` | No | Default: `0.0.0.0` |
+| `PORT` | No | Default: `3100` |
+| `PUBLIC_URL` | **Yes** | Public HTTPS domain of your VPS, **without a trailing `/`** (e.g., `https://mcp.example.com`) |
+| `CORS_ALLOWED_ORIGINS` | No | Comma-separated extra CORS origins (`https://gemini.google.com` is always allowed) |
+| `OAUTH_TOKEN_SECRET` | **Yes** | HMAC-SHA256 secret (minimum 32 characters) for signing OAuth tokens and Admin session cookies |
+| `ADMIN_UI_ENABLED` | No | Enable or disable `/admin` Management UI (default: `true`) |
+| `ADMIN_PASSWORD` | When `ADMIN_UI_ENABLED=true` | Password required to sign in to the `/admin` Management UI |
+
+### Accounts File (`data/accounts.json`)
+
+API keys and OAuth clients are stored in `data/accounts.json` (git-ignored):
+
+- **`apiKeys[]`**: `{ id, name, key, enabled, expiresAt }`
+- **`oauthClients[]`**: `{ clientId, clientSecret, name, approvalPassword, enabled, redirectUris, scopes }`
+  - Leave `clientSecret: null` for public PKCE clients, or set a string for confidential clients.
+  - Each OAuth client has its own `approvalPassword` entered on `/oauth/authorize` (`data/oauthApprovedPage.html`).
+  - You can manage all accounts and database configs live (without restarting the server) at `http://127.0.0.1:3100/admin` (or `https://mcp.example.com/admin`).
+
+### Databases File (`data/databases.json`)
+
+SQL Server and MongoDB connections are stored in `data/databases.json` (git-ignored):
+
+- **`mssql`**: `{ enabled, mode: "connectionString" | "params", connectionString, host, port, user, password, database, encrypt, trustServerCertificate, allowedTables }`
+- **`mongo`**: `{ enabled, mode: "uri" | "params", uri, host, port, user, password, database, authSource, allowedCollections }`
+- Use the **Databases** tab in `/admin` to test connections (`POST /admin/api/databases/*/test`) and save changes with instant pool hot-reload.
+
+---
+
+## 2. Local Development
+
+```bash
+npm install
+npm run typecheck
+npm run dev
+```
+
+Build and run in production using Node.js or PM2:
+
+```bash
+npm run build
+npm start
+
+# Or with PM2 on a VPS:
+pm2 start dist/index.js --name hn-mcp-db
+pm2 save
+```
+
+---
+
+## 3. Deploying to a VPS with Docker + Nginx HTTPS
+
+### Step 1: Build & start the container
+
+```bash
+docker compose up -d --build
+docker compose logs -f
+```
+
+The container binds only to `127.0.0.1:3100` (not exposed directly to the internet) and includes `host.docker.internal` to connect to databases running on the VPS host.
+
+### Step 2: Configure Nginx Reverse Proxy & SSL (Let's Encrypt)
+
+1. Copy `nginx.conf.example` to `/etc/nginx/sites-available/hn-mcp-db` and replace `mcp.example.com` with your domain.
+2. Create the symlink and issue an HTTPS certificate with Certbot:
+
+```bash
+sudo ln -s /etc/nginx/sites-available/hn-mcp-db /etc/nginx/sites-enabled/
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot --nginx -d mcp.example.com
+```
+
+> Note: The `location /mcp` block in `nginx.conf.example` sets `proxy_buffering off;` so Streamable HTTP works reliably.
+
+---
+
+## 4. Connecting to Gemini Web App & MCP Clients
+
+### Gemini Web App (`https://gemini.google.com`)
+
+1. Ensure the server is reachable over HTTPS (e.g., `https://mcp.example.com`) and `PUBLIC_URL=https://mcp.example.com` is set in `.env`.
+2. In Gemini Web App, add a new MCP Server with the URL:
+   ```text
+   https://mcp.example.com/mcp
+   ```
+3. In Gemini Web App / MCP client, configure the OAuth `client_id` (and `client_secret` if set) from `data/accounts.json` (`oauthClients[]`). The client will discover `/.well-known/oauth-protected-resource` -> `/.well-known/oauth-authorization-server` and open `/oauth/authorize`.
+4. Enter that client's `approvalPassword` and click **Approve Access** to complete the OAuth 2.1 + PKCE flow.
+
+### Antigravity / Cursor / VS Code / Claude (using an API Key from `data/accounts.json`)
+
+Configure the Streamable HTTP MCP client with an `Authorization` header (note: Antigravity uses `"serverUrl"`):
+
+```json
+{
+  "mcpServers": {
+    "sql-server": {
+      "url": "https://mcp.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer YOUR_API_KEY_FROM_ACCOUNTS_JSON"
+      }
+    }
+  }
+}
+```
+
+---
+
+## 5. Testing with `test.http` or `curl`
+
+### Option 1: Using `test.http` (Recommended in VS Code / Cursor / JetBrains)
+
+Open [`test.http`](./test.http) (install the **REST Client** extension in VS Code/Cursor if not already installed):
+
+- `@baseUrl` defaults to `http://127.0.0.1:3100` (change to your HTTPS domain when testing a VPS).
+- Set `@apiKey` to an enabled `apiKeys[].key` from `data/accounts.json`.
+- Click **Send Request** on any block to test `/health`, `/.well-known/*`, `/admin/*`, `401`/`405`, `initialize`, `tools/list`, `mssql_*` tools, `mongo_*` tools, and security rejections for write/DDL operations.
+
+### Option 2: Using `curl`
+
+Replace `BASE_URL` (e.g., `http://127.0.0.1:3100` or `https://mcp.example.com`) and `MCP_API_KEY` with an enabled key from `data/accounts.json`.
+
+### 5.1. Check OAuth metadata (`/.well-known/*`)
+
+```bash
+BASE_URL="http://127.0.0.1:3100"
+
+curl -sS "$BASE_URL/.well-known/oauth-protected-resource" | jq .
+curl -sS "$BASE_URL/.well-known/oauth-protected-resource/mcp" | jq .
+curl -sS "$BASE_URL/.well-known/oauth-authorization-server" | jq .
+```
+
+### 5.2. Check `/mcp` without a token (must return `401` with `WWW-Authenticate`)
+
+```bash
+curl -i -X POST "$BASE_URL/mcp" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+```
+
+Expected response includes HTTP `401 Unauthorized` and:
+```http
+WWW-Authenticate: Bearer resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource"
+```
+
+### 5.3. Check `GET /mcp` and `DELETE /mcp` (must return `405` JSON-RPC)
+
+```bash
+curl -i -X GET "$BASE_URL/mcp"
+curl -i -X DELETE "$BASE_URL/mcp"
+```
+
+### 5.4. Call `tools/list` and `mssql_list_tables` using `MCP_API_KEY`
+
+```bash
+BASE_URL="http://127.0.0.1:3100"
+MCP_API_KEY="your_mcp_api_key_here"
+
+# 1) List all registered tools
+curl -sS -X POST "$BASE_URL/mcp" \
+  -H "Authorization: Bearer $MCP_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/list",
+    "params": {}
+  }'
+
+# 2) Call mssql_list_tables (or mongo_list_collections if mongo is enabled)
+curl -sS -X POST "$BASE_URL/mcp" \
+  -H "Authorization: Bearer $MCP_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{
+    "jsonrpc": "2.0",
+    "id": 2,
+    "method": "tools/call",
+    "params": {
+      "name": "mssql_list_tables",
+      "arguments": {}
+    }
+  }'
+```
+
+> Note: Per the MCP Streamable HTTP specification, the `Accept: application/json, text/event-stream` header is required when sending requests to `POST /mcp`.

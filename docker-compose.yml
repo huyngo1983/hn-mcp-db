@@ -1,0 +1,31 @@
+services:
+  hn-mcp-db:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: hn-mcp-db
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3100"
+    expose:
+      - "3100"
+    volumes:
+      - ./data:/app/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - npm_proxy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3100/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  npm_proxy:
+    external: true
+    name: ${NPM_NETWORK:-proxy}

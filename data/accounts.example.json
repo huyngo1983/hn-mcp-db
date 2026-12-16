@@ -1,0 +1,26 @@
+{
+  "apiKeys": [
+    {
+      "id": "cursor-local",
+      "name": "Cursor Local Dev",
+      "key": "replace-with-strong-random-api-key-min-16-chars",
+      "enabled": true,
+      "expiresAt": null
+    }
+  ],
+  "oauthClients": [
+    {
+      "clientId": "user-an",
+      "clientSecret": null,
+      "name": "Nguyen Van An",
+      "approvalPassword": "change-me-per-user-password",
+      "enabled": true,
+      "redirectUris": [
+        "https://gemini.google.com/callback"
+      ],
+      "scopes": [
+        "mcp:read"
+      ]
+    }
+  ]
+}

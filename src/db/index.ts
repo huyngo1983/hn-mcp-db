@@ -1,0 +1,749 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { z } from 'zod';
+import { MongoDbClient } from './mongo.js';
+import { SqlServerClient } from './sql.js';
+
+export type McpProvider = 'mssql' | 'mongo';
+
+export type DbConfig =
+  | {
+      mode: 'connectionString';
+      connectionString: string;
+    }
+  | {
+      mode: 'params';
+      host: string;
+      port: number;
+      user: string;
+      password: string;
+      database: string;
+      encrypt: boolean;
+      trustServerCertificate: boolean;
+    };
+
+export interface MongoConfig {
+  uri: string;
+  database?: string;
+  allowedCollections: Set<string>;
+}
+
+export class DatabaseValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DatabaseValidationError';
+  }
+}
+
+const stringListSchema = z
+  .array(z.string().trim())
+  .optional()
+  .default([])
+  .transform((items) => items.filter((item) => item.length > 0));
+
+export const MssqlSettingsSchema = z
+  .object({
+    enabled: z.boolean().default(false),
+    mode: z.enum(['connectionString', 'params']).default('connectionString'),
+    connectionString: z.string().trim().optional().default(''),
+    host: z.string().trim().optional().default('127.0.0.1'),
+    port: z.number().int().min(1).max(65535).default(1433),
+    user: z.string().trim().optional().default(''),
+    password: z.string().optional().default(''),
+    database: z.string().trim().optional().default(''),
+    encrypt: z.boolean().default(false),
+    trustServerCertificate: z.boolean().default(true),
+    allowedTables: stringListSchema,
+  })
+  .superRefine((val, ctx) => {
+    if (!val.enabled) {
+      return;
+    }
+    if (val.mode === 'connectionString') {
+      if (!val.connectionString) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['connectionString'],
+          message: 'connectionString is required when MSSQL is enabled in connectionString mode',
+        });
+      }
+      return;
+    }
+    if (!val.host) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['host'],
+        message: 'host is required when MSSQL is enabled in params mode',
+      });
+    }
+    if (!val.user) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['user'],
+        message: 'user is required when MSSQL is enabled in params mode',
+      });
+    }
+    if (!val.password) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['password'],
+        message: 'password is required when MSSQL is enabled in params mode',
+      });
+    }
+    if (!val.database) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['database'],
+        message: 'database is required when MSSQL is enabled in params mode',
+      });
+    }
+  });
+
+export const MongoSettingsSchema = z
+  .object({
+    enabled: z.boolean().default(false),
+    mode: z.enum(['uri', 'params']).default('uri'),
+    uri: z.string().trim().optional().default(''),
+    host: z.string().trim().optional().default('127.0.0.1'),
+    port: z.number().int().min(1).max(65535).default(27017),
+    user: z.string().trim().optional().default(''),
+    password: z.string().optional().default(''),
+    database: z.string().trim().optional().default(''),
+    authSource: z.string().trim().optional().default('admin'),
+    allowedCollections: stringListSchema,
+  })
+  .superRefine((val, ctx) => {
+    if (!val.enabled) {
+      return;
+    }
+    if (val.mode === 'uri') {
+      if (!val.uri || !/^mongodb(\+srv)?:\/\//i.test(val.uri)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['uri'],
+          message: 'uri must start with "mongodb://" or "mongodb+srv://" when MongoDB is enabled in uri mode',
+        });
+      }
+      return;
+    }
+    if (!val.host) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['host'],
+        message: 'host is required when MongoDB is enabled in params mode',
+      });
+    }
+    if (!val.database) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['database'],
+        message: 'database is required when MongoDB is enabled in params mode',
+      });
+    }
+  });
+
+export const DatabasesDataSchema = z.object({
+  mssql: MssqlSettingsSchema,
+  mongo: MongoSettingsSchema,
+});
+
+export type MssqlSettings = z.infer<typeof MssqlSettingsSchema>;
+export type MongoSettings = z.infer<typeof MongoSettingsSchema>;
+export type DatabasesData = z.infer<typeof DatabasesDataSchema>;
+
+export interface MssqlSettingsPatch {
+  enabled?: boolean;
+  mode?: 'connectionString' | 'params';
+  connectionString?: string;
+  clearConnectionString?: boolean;
+  host?: string;
+  port?: number;
+  user?: string;
+  password?: string;
+  clearPassword?: boolean;
+  database?: string;
+  encrypt?: boolean;
+  trustServerCertificate?: boolean;
+  allowedTables?: string[];
+}
+
+export interface MongoSettingsPatch {
+  enabled?: boolean;
+  mode?: 'uri' | 'params';
+  uri?: string;
+  clearUri?: boolean;
+  host?: string;
+  port?: number;
+  user?: string;
+  password?: string;
+  clearPassword?: boolean;
+  database?: string;
+  authSource?: string;
+  allowedCollections?: string[];
+}
+
+export interface MaskedMssqlConfig {
+  enabled: boolean;
+  mode: 'connectionString' | 'params';
+  hasConnectionString: boolean;
+  connectionStringMasked: string | null;
+  host: string;
+  port: number;
+  user: string;
+  hasPassword: boolean;
+  database: string;
+  encrypt: boolean;
+  trustServerCertificate: boolean;
+  allowedTables: string[];
+  status: {
+    connected: boolean;
+    target: string | null;
+  };
+}
+
+export interface MaskedMongoConfig {
+  enabled: boolean;
+  mode: 'uri' | 'params';
+  hasUri: boolean;
+  uriMasked: string | null;
+  host: string;
+  port: number;
+  user: string;
+  hasPassword: boolean;
+  database: string;
+  authSource: string;
+  allowedCollections: string[];
+  status: {
+    connected: boolean;
+    target: string | null;
+  };
+}
+
+export interface MaskedDatabasesConfig {
+  mssql: MaskedMssqlConfig;
+  mongo: MaskedMongoConfig;
+}
+
+export interface DatabaseHealthStatus {
+  providers: McpProvider[];
+  sql: {
+    enabled: boolean;
+    connected: boolean;
+  };
+  mongo: {
+    enabled: boolean;
+    connected: boolean;
+  };
+}
+
+export interface ConnectionTestResult {
+  ok: boolean;
+  target?: string;
+  error?: string;
+}
+
+function formatZodIssues(issues: z.ZodIssue[]): string {
+  return issues
+    .map((issue) => {
+      const pathStr = issue.path.length > 0 ? issue.path.join('.') : 'root';
+      return `${pathStr}: ${issue.message}`;
+    })
+    .join('; ');
+}
+
+function validateDatabasesData(raw: unknown): DatabasesData {
+  const parsed = DatabasesDataSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new DatabaseValidationError(
+      `Invalid databases configuration: ${formatZodIssues(parsed.error.issues)}`,
+    );
+  }
+  return parsed.data;
+}
+
+export function maskSqlConnectionString(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return '';
+  }
+
+  if (/^mssql:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.password) {
+        parsed.password = '***';
+      }
+      return parsed.toString();
+    } catch {
+      return '***';
+    }
+  }
+
+  return trimmed.replace(/((?:^|;)\s*(?:Password|Pwd)\s*=)[^;]*/gi, '$1***');
+}
+
+export function maskMongoUri(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return '';
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.password) {
+      parsed.password = '***';
+    }
+    return parsed.toString();
+  } catch {
+    return trimmed.replace(/(mongodb(?:\+srv)?:\/\/[^:@/]+:)[^@/]+@/i, '$1***@');
+  }
+}
+
+function buildSqlClient(settings: MssqlSettings): SqlServerClient | undefined {
+  if (!settings.enabled) {
+    return undefined;
+  }
+
+  const dbConfig: DbConfig =
+    settings.mode === 'connectionString'
+      ? {
+          mode: 'connectionString',
+          connectionString: settings.connectionString,
+        }
+      : {
+          mode: 'params',
+          host: settings.host,
+          port: settings.port,
+          user: settings.user,
+          password: settings.password,
+          database: settings.database,
+          encrypt: settings.encrypt,
+          trustServerCertificate: settings.trustServerCertificate,
+        };
+
+  const allowedTables = new Set(settings.allowedTables.map((item) => item.toLowerCase()));
+
+  try {
+    return new SqlServerClient(dbConfig, allowedTables);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new DatabaseValidationError(msg);
+  }
+}
+
+function buildMongoClient(settings: MongoSettings): MongoDbClient | undefined {
+  if (!settings.enabled) {
+    return undefined;
+  }
+
+  let uri = settings.uri;
+  if (settings.mode === 'params') {
+    const authSegment = settings.user
+      ? `${encodeURIComponent(settings.user)}:${encodeURIComponent(settings.password)}@`
+      : '';
+    const authSource = settings.authSource || 'admin';
+    const querySegment = settings.user ? `?authSource=${encodeURIComponent(authSource)}` : '';
+    uri = `mongodb://${authSegment}${settings.host}:${settings.port}/${encodeURIComponent(settings.database)}${querySegment}`;
+  }
+
+  const allowedCollections = new Set(settings.allowedCollections.map((item) => item.toLowerCase()));
+
+  try {
+    return new MongoDbClient({
+      uri,
+      database: settings.database || undefined,
+      allowedCollections,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new DatabaseValidationError(msg);
+  }
+}
+
+/**
+ * Manages SQL Server and MongoDB configurations and live connection pools backed by data/databases.json.
+ */
+export class DatabaseManager {
+  private readonly filePath: string;
+  private data: DatabasesData;
+  private sqlClient?: SqlServerClient;
+  private mongoClient?: MongoDbClient;
+  private writeChain: Promise<void> = Promise.resolve();
+
+  constructor(filePath: string, initialData: DatabasesData) {
+    this.filePath = filePath;
+    this.data = initialData;
+    this.sqlClient = buildSqlClient(initialData.mssql);
+    this.mongoClient = buildMongoClient(initialData.mongo);
+  }
+
+  getFilePath(): string {
+    return this.filePath;
+  }
+
+  getClients(): { sqlClient?: SqlServerClient; mongoClient?: MongoDbClient } {
+    return {
+      sqlClient: this.sqlClient,
+      mongoClient: this.mongoClient,
+    };
+  }
+
+  getEnabledProviders(): McpProvider[] {
+    const providers: McpProvider[] = [];
+    if (this.sqlClient) {
+      providers.push('mssql');
+    }
+    if (this.mongoClient) {
+      providers.push('mongo');
+    }
+    return providers;
+  }
+
+  getHealthStatus(): DatabaseHealthStatus {
+    return {
+      providers: this.getEnabledProviders(),
+      sql: {
+        enabled: Boolean(this.sqlClient),
+        connected: this.sqlClient?.connected ?? false,
+      },
+      mongo: {
+        enabled: Boolean(this.mongoClient),
+        connected: this.mongoClient?.connected ?? false,
+      },
+    };
+  }
+
+  getMaskedConfig(): MaskedDatabasesConfig {
+    const { mssql, mongo } = this.data;
+    return {
+      mssql: {
+        enabled: mssql.enabled,
+        mode: mssql.mode,
+        hasConnectionString: Boolean(mssql.connectionString),
+        connectionStringMasked: mssql.connectionString
+          ? maskSqlConnectionString(mssql.connectionString)
+          : null,
+        host: mssql.host,
+        port: mssql.port,
+        user: mssql.user,
+        hasPassword: Boolean(mssql.password),
+        database: mssql.database,
+        encrypt: mssql.encrypt,
+        trustServerCertificate: mssql.trustServerCertificate,
+        allowedTables: [...mssql.allowedTables],
+        status: {
+          connected: this.sqlClient?.connected ?? false,
+          target: this.sqlClient?.target ?? null,
+        },
+      },
+      mongo: {
+        enabled: mongo.enabled,
+        mode: mongo.mode,
+        hasUri: Boolean(mongo.uri),
+        uriMasked: mongo.uri ? maskMongoUri(mongo.uri) : null,
+        host: mongo.host,
+        port: mongo.port,
+        user: mongo.user,
+        hasPassword: Boolean(mongo.password),
+        database: mongo.database,
+        authSource: mongo.authSource,
+        allowedCollections: [...mongo.allowedCollections],
+        status: {
+          connected: this.mongoClient?.connected ?? false,
+          target: this.mongoClient?.target ?? null,
+        },
+      },
+    };
+  }
+
+  warmup(): void {
+    this.warmupSqlClient(this.sqlClient);
+    this.warmupMongoClient(this.mongoClient);
+  }
+
+  private warmupSqlClient(client: SqlServerClient | undefined): void {
+    if (!client) {
+      return;
+    }
+    void client
+      .getPool()
+      .then(() => {
+        console.log(`[SQL] Connected to ${client.target}`);
+      })
+      .catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error(
+          `[SQL] Initial connection failed (${msg}). Will retry automatically on incoming MCP tool calls. target: ${client.target}`,
+          err,
+        );
+      });
+  }
+
+  private warmupMongoClient(client: MongoDbClient | undefined): void {
+    if (!client) {
+      return;
+    }
+    void client
+      .connect()
+      .then(() => {
+        console.log(`[Mongo] Connected to ${client.target}`);
+      })
+      .catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error(
+          `[Mongo] Initial connection failed (${msg}). Will retry automatically on incoming MCP tool calls. target: ${client.target}`,
+          err,
+        );
+      });
+  }
+
+  async closeAll(): Promise<void> {
+    if (this.sqlClient) {
+      try {
+        await this.sqlClient.close();
+        console.log('[SQL] Connection pool closed.');
+      } catch (err) {
+        console.error('[SQL] Error closing connection pool:', err);
+      }
+    }
+
+    if (this.mongoClient) {
+      try {
+        await this.mongoClient.close();
+        console.log('[Mongo] Client connection closed.');
+      } catch (err) {
+        console.error('[Mongo] Error closing client connection:', err);
+      }
+    }
+  }
+
+  private mergeMssql(base: MssqlSettings, patch: MssqlSettingsPatch): MssqlSettings {
+    const nextConnectionString = patch.clearConnectionString
+      ? ''
+      : patch.connectionString !== undefined && patch.connectionString.trim() !== ''
+        ? patch.connectionString.trim()
+        : base.connectionString;
+
+    const nextPassword = patch.clearPassword
+      ? ''
+      : patch.password !== undefined && patch.password !== ''
+        ? patch.password
+        : base.password;
+
+    return {
+      enabled: patch.enabled !== undefined ? patch.enabled : base.enabled,
+      mode: patch.mode !== undefined ? patch.mode : base.mode,
+      connectionString: nextConnectionString,
+      host: patch.host !== undefined ? patch.host : base.host,
+      port: patch.port !== undefined ? patch.port : base.port,
+      user: patch.user !== undefined ? patch.user : base.user,
+      password: nextPassword,
+      database: patch.database !== undefined ? patch.database : base.database,
+      encrypt: patch.encrypt !== undefined ? patch.encrypt : base.encrypt,
+      trustServerCertificate:
+        patch.trustServerCertificate !== undefined
+          ? patch.trustServerCertificate
+          : base.trustServerCertificate,
+      allowedTables:
+        patch.allowedTables !== undefined ? patch.allowedTables : [...base.allowedTables],
+    };
+  }
+
+  private mergeMongo(base: MongoSettings, patch: MongoSettingsPatch): MongoSettings {
+    const nextUri = patch.clearUri
+      ? ''
+      : patch.uri !== undefined && patch.uri.trim() !== ''
+        ? patch.uri.trim()
+        : base.uri;
+
+    const nextPassword = patch.clearPassword
+      ? ''
+      : patch.password !== undefined && patch.password !== ''
+        ? patch.password
+        : base.password;
+
+    return {
+      enabled: patch.enabled !== undefined ? patch.enabled : base.enabled,
+      mode: patch.mode !== undefined ? patch.mode : base.mode,
+      uri: nextUri,
+      host: patch.host !== undefined ? patch.host : base.host,
+      port: patch.port !== undefined ? patch.port : base.port,
+      user: patch.user !== undefined ? patch.user : base.user,
+      password: nextPassword,
+      database: patch.database !== undefined ? patch.database : base.database,
+      authSource: patch.authSource !== undefined ? patch.authSource : base.authSource,
+      allowedCollections:
+        patch.allowedCollections !== undefined
+          ? patch.allowedCollections
+          : [...base.allowedCollections],
+    };
+  }
+
+  private persistAtomically(validated: DatabasesData): void {
+    const dir = path.dirname(this.filePath);
+    fs.mkdirSync(dir, { recursive: true });
+    const tmpPath = `${this.filePath}.tmp`;
+    fs.writeFileSync(tmpPath, `${JSON.stringify(validated, null, 2)}\n`, 'utf8');
+    fs.renameSync(tmpPath, this.filePath);
+  }
+
+  private enqueueWrite<T>(fn: () => Promise<T> | T): Promise<T> {
+    const task = this.writeChain.then(() => fn());
+    this.writeChain = task.then(
+      () => undefined,
+      () => undefined,
+    );
+    return task;
+  }
+
+  async updateMssql(patch: MssqlSettingsPatch): Promise<MaskedMssqlConfig> {
+    return this.enqueueWrite(() => {
+      const mergedMssql = this.mergeMssql(this.data.mssql, patch);
+      const validated = validateDatabasesData({
+        mssql: mergedMssql,
+        mongo: this.data.mongo,
+      });
+
+      const nextSqlClient = buildSqlClient(validated.mssql);
+      this.persistAtomically(validated);
+
+      const prevSqlClient = this.sqlClient;
+      this.data = validated;
+      this.sqlClient = nextSqlClient;
+
+      if (prevSqlClient) {
+        void prevSqlClient.close().catch((err: unknown) => {
+          console.error('[SQL] Error closing previous connection pool:', err);
+        });
+      }
+
+      this.warmupSqlClient(nextSqlClient);
+      return this.getMaskedConfig().mssql;
+    });
+  }
+
+  async updateMongo(patch: MongoSettingsPatch): Promise<MaskedMongoConfig> {
+    return this.enqueueWrite(() => {
+      const mergedMongo = this.mergeMongo(this.data.mongo, patch);
+      const validated = validateDatabasesData({
+        mssql: this.data.mssql,
+        mongo: mergedMongo,
+      });
+
+      const nextMongoClient = buildMongoClient(validated.mongo);
+      this.persistAtomically(validated);
+
+      const prevMongoClient = this.mongoClient;
+      this.data = validated;
+      this.mongoClient = nextMongoClient;
+
+      if (prevMongoClient) {
+        void prevMongoClient.close().catch((err: unknown) => {
+          console.error('[Mongo] Error closing previous client connection:', err);
+        });
+      }
+
+      this.warmupMongoClient(nextMongoClient);
+      return this.getMaskedConfig().mongo;
+    });
+  }
+
+  async testMssql(patch: MssqlSettingsPatch): Promise<ConnectionTestResult> {
+    let tempClient: SqlServerClient | undefined;
+    try {
+      const merged = this.mergeMssql(this.data.mssql, { ...patch, enabled: true });
+      const parsed = MssqlSettingsSchema.safeParse(merged);
+      if (!parsed.success) {
+        return {
+          ok: false,
+          error: formatZodIssues(parsed.error.issues),
+        };
+      }
+
+      tempClient = buildSqlClient(parsed.data);
+      if (!tempClient) {
+        return { ok: false, error: 'MSSQL client could not be constructed.' };
+      }
+
+      await tempClient.getPool();
+      return {
+        ok: true,
+        target: tempClient.target,
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { ok: false, error: msg };
+    } finally {
+      if (tempClient) {
+        await tempClient.close().catch(() => undefined);
+      }
+    }
+  }
+
+  async testMongo(patch: MongoSettingsPatch): Promise<ConnectionTestResult> {
+    let tempClient: MongoDbClient | undefined;
+    try {
+      const merged = this.mergeMongo(this.data.mongo, { ...patch, enabled: true });
+      const parsed = MongoSettingsSchema.safeParse(merged);
+      if (!parsed.success) {
+        return {
+          ok: false,
+          error: formatZodIssues(parsed.error.issues),
+        };
+      }
+
+      tempClient = buildMongoClient(parsed.data);
+      if (!tempClient) {
+        return { ok: false, error: 'MongoDB client could not be constructed.' };
+      }
+
+      await tempClient.connect();
+      return {
+        ok: true,
+        target: tempClient.target,
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { ok: false, error: msg };
+    } finally {
+      if (tempClient) {
+        await tempClient.close().catch(() => undefined);
+      }
+    }
+  }
+}
+
+export function getDefaultDatabasesFilePath(): string {
+  return path.resolve(process.cwd(), 'data', 'databases.json');
+}
+
+/**
+ * Loads and validates data/databases.json synchronously on startup.
+ * Throws immediately if the file is missing, invalid JSON, or fails validation.
+ */
+export function loadDatabaseManager(filePath = getDefaultDatabasesFilePath()): DatabaseManager {
+  if (!fs.existsSync(filePath)) {
+    throw new Error(
+      `Databases file not found at "${filePath}". Copy data/databases.example.json to data/databases.json and configure your databases.`,
+    );
+  }
+
+  let rawText: string;
+  try {
+    rawText = fs.readFileSync(filePath, 'utf8');
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(`Failed to read databases file "${filePath}": ${msg}`);
+  }
+
+  let parsedJson: unknown;
+  try {
+    parsedJson = JSON.parse(rawText);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(`Invalid JSON in databases file "${filePath}": ${msg}`);
+  }
+
+  const validated = validateDatabasesData(parsedJson);
+  return new DatabaseManager(filePath, validated);
+}

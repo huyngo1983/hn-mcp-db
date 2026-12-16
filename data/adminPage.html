@@ -1,0 +1,1647 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MCP Admin Manager</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0f172a;
+      --card: #1e293b;
+      --panel: rgba(15, 23, 42, 0.65);
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --success: #22c55e;
+      --success-bg: rgba(34, 197, 94, 0.14);
+      --danger: #ef4444;
+      --danger-bg: rgba(239, 68, 68, 0.14);
+      --danger-text: #fca5a5;
+      --danger-border: rgba(239, 68, 68, 0.4);
+      --warn-bg: rgba(245, 158, 11, 0.14);
+      --warn-text: #fcd34d;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    .hidden { display: none !important; }
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.84rem;
+    }
+
+    /* Login screen */
+    .login-wrap {
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 20px;
+    }
+    .login-card {
+      width: 100%;
+      max-width: 420px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 28px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+    }
+    .login-card h1 {
+      margin: 0 0 8px;
+      font-size: 1.3rem;
+    }
+    .subtitle {
+      margin: 0 0 20px;
+      font-size: 0.9rem;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+
+    /* Dashboard layout */
+    .app-wrap {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 28px 20px 60px;
+    }
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 24px;
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar h1 {
+      margin: 0 0 4px;
+      font-size: 1.4rem;
+    }
+    .summary-text {
+      color: var(--muted);
+      font-size: 0.875rem;
+    }
+    .tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 18px;
+      flex-wrap: wrap;
+    }
+    .tab-btn {
+      background: var(--card);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      padding: 9px 16px;
+      border-radius: 8px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+    }
+
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
+    }
+    .panel-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 16px;
+      flex-wrap: wrap;
+    }
+    .panel-header h2 {
+      margin: 0;
+      font-size: 1.05rem;
+    }
+
+    /* Database grid */
+    .db-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+      gap: 20px;
+    }
+    .db-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
+    }
+    .db-card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 6px;
+    }
+    .db-card-head h2 {
+      margin: 0;
+      font-size: 1.08rem;
+    }
+    .db-target {
+      color: var(--muted);
+      font-size: 0.82rem;
+      margin-bottom: 16px;
+      word-break: break-all;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+    .db-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+      margin-top: 16px;
+      flex-wrap: wrap;
+    }
+    .test-result {
+      border-radius: 8px;
+      padding: 10px 12px;
+      margin-top: 12px;
+      font-size: 0.85rem;
+      word-break: break-word;
+    }
+    .test-result.ok {
+      background: var(--success-bg);
+      color: #86efac;
+      border: 1px solid rgba(34, 197, 94, 0.45);
+    }
+    .test-result.err {
+      background: var(--danger-bg);
+      color: var(--danger-text);
+      border: 1px solid var(--danger-border);
+    }
+
+    /* Tables */
+    .table-wrap {
+      overflow-x: auto;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.9rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 12px 10px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }
+    th {
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 0.8rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    tr:last-child td { border-bottom: none; }
+    .empty-cell {
+      text-align: center;
+      color: var(--muted);
+      padding: 28px 12px;
+    }
+
+    /* Badges & Buttons */
+    .badge {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 600;
+    }
+    .badge-ok { background: var(--success-bg); color: #86efac; }
+    .badge-off { background: var(--danger-bg); color: var(--danger-text); }
+    .badge-info { background: rgba(59, 130, 246, 0.16); color: #93c5fd; }
+    .badge-warn { background: var(--warn-bg); color: var(--warn-text); }
+
+    button {
+      font-family: inherit;
+      font-size: 0.875rem;
+      font-weight: 600;
+      border-radius: 8px;
+      cursor: pointer;
+      border: none;
+      padding: 8px 14px;
+    }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    .btn-primary { background: var(--accent); color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+    .btn-secondary {
+      background: transparent;
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    .btn-secondary:hover:not(:disabled) { border-color: #64748b; }
+    .btn-danger {
+      background: var(--danger-bg);
+      color: var(--danger-text);
+      border: 1px solid var(--danger-border);
+    }
+    .btn-danger:hover:not(:disabled) { background: rgba(239, 68, 68, 0.25); }
+    .btn-sm { padding: 5px 10px; font-size: 0.8rem; }
+    .actions-cell {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    /* Forms */
+    label {
+      display: block;
+      font-size: 0.84rem;
+      font-weight: 500;
+      margin-bottom: 6px;
+      color: var(--text);
+    }
+    input[type="text"],
+    input[type="password"],
+    input[type="number"],
+    input[type="datetime-local"],
+    select,
+    textarea {
+      width: 100%;
+      padding: 9px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #0f172a;
+      color: var(--text);
+      font-size: 0.9rem;
+      font-family: inherit;
+    }
+    textarea { min-height: 76px; resize: vertical; }
+    input:focus, select:focus, textarea:focus {
+      outline: 2px solid var(--accent);
+      border-color: var(--accent);
+    }
+    .field { margin-bottom: 14px; }
+    .field-hint {
+      margin-top: 4px;
+      font-size: 0.78rem;
+      color: var(--muted);
+      word-break: break-all;
+    }
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .checkbox-row input { width: auto; }
+    .checkbox-row label { margin: 0; }
+
+    /* Alerts & Secret Reveal */
+    .error-box {
+      background: var(--danger-bg);
+      color: var(--danger-text);
+      border: 1px solid var(--danger-border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      margin-bottom: 14px;
+      font-size: 0.875rem;
+    }
+    .secret-banner {
+      background: rgba(34, 197, 94, 0.12);
+      border: 1px solid rgba(34, 197, 94, 0.45);
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 18px;
+    }
+    .secret-banner-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 8px;
+    }
+    .secret-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 8px;
+      flex-wrap: wrap;
+    }
+    .secret-value {
+      background: #0f172a;
+      border: 1px solid var(--border);
+      padding: 7px 10px;
+      border-radius: 6px;
+      word-break: break-all;
+      flex: 1;
+    }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 6, 23, 0.75);
+      display: grid;
+      place-items: center;
+      padding: 16px;
+      z-index: 40;
+    }
+    .modal {
+      width: 100%;
+      max-width: 520px;
+      max-height: 90vh;
+      overflow-y: auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 22px;
+    }
+    .modal-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 16px;
+    }
+    .modal-header h3 { margin: 0; font-size: 1.1rem; }
+    .modal-footer {
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+      margin-top: 18px;
+    }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      padding: 11px 16px;
+      border-radius: 10px;
+      background: #1e293b;
+      border: 1px solid var(--border);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+      font-size: 0.875rem;
+      z-index: 60;
+    }
+    .toast.ok { border-color: rgba(34, 197, 94, 0.6); color: #86efac; }
+    .toast.err { border-color: var(--danger-border); color: var(--danger-text); }
+  </style>
+</head>
+<body>
+  <!-- Login View -->
+  <section id="loginView" class="login-wrap">
+    <div class="login-card">
+      <h1>MCP Admin Manager</h1>
+      <p class="subtitle">Enter the server <code>ADMIN_PASSWORD</code> to manage accounts (<code>data/accounts.json</code>) and databases (<code>data/databases.json</code>).</p>
+      <div id="loginError" class="error-box hidden" role="alert"></div>
+      <form id="loginForm">
+        <div class="field">
+          <label for="adminPasswordInput">Admin Password</label>
+          <input id="adminPasswordInput" type="password" required autofocus placeholder="Enter ADMIN_PASSWORD" />
+        </div>
+        <button class="btn-primary" type="submit" style="width: 100%;">Sign In</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- Dashboard View -->
+  <section id="dashboardView" class="app-wrap hidden">
+    <header class="topbar">
+      <div>
+        <h1>MCP Admin Manager</h1>
+        <div id="summaryText" class="summary-text">Loading configuration...</div>
+      </div>
+      <div style="display: flex; gap: 10px;">
+        <button id="refreshBtn" class="btn-secondary" type="button">Refresh</button>
+        <button id="logoutBtn" class="btn-secondary" type="button">Logout</button>
+      </div>
+    </header>
+
+    <div id="secretBanner" class="secret-banner hidden">
+      <div class="secret-banner-head">
+        <strong id="secretBannerTitle">New Credential Created (copy now — shown once)</strong>
+        <button id="closeSecretBannerBtn" class="btn-secondary btn-sm" type="button">Dismiss</button>
+      </div>
+      <div id="secretBannerBody"></div>
+    </div>
+
+    <div class="tabs">
+      <button id="tabApiKeys" class="tab-btn active" type="button">API Keys</button>
+      <button id="tabOAuthClients" class="tab-btn" type="button">OAuth Clients</button>
+      <button id="tabDatabases" class="tab-btn" type="button">Databases</button>
+    </div>
+
+    <!-- API Keys Tab -->
+    <div id="panelApiKeys" class="panel">
+      <div class="panel-header">
+        <h2>API Keys (Direct Bearer Auth)</h2>
+        <button id="newApiKeyBtn" class="btn-primary" type="button">+ New API Key</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Name</th>
+              <th>Key (Masked)</th>
+              <th>Status</th>
+              <th>Expires At</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="apiKeysBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- OAuth Clients Tab -->
+    <div id="panelOAuthClients" class="panel hidden">
+      <div class="panel-header">
+        <h2>OAuth Clients (OAuth 2.1 + PKCE)</h2>
+        <button id="newOAuthClientBtn" class="btn-primary" type="button">+ New OAuth Client</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Client ID</th>
+              <th>Name</th>
+              <th>Client Type</th>
+              <th>Redirect URIs</th>
+              <th>Scopes</th>
+              <th>Status</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="oauthClientsBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Databases Tab -->
+    <div id="panelDatabases" class="hidden">
+      <div class="db-grid">
+        <!-- SQL Server Card -->
+        <div class="db-card">
+          <div class="db-card-head">
+            <h2>SQL Server (MSSQL)</h2>
+            <span id="dbMssqlStatusBadge" class="badge badge-off">Disabled</span>
+          </div>
+          <div id="dbMssqlTarget" class="db-target mono">Not configured</div>
+          <form id="dbMssqlForm">
+            <div class="checkbox-row">
+              <input id="dbMssqlEnabled" type="checkbox" />
+              <label for="dbMssqlEnabled">Enable SQL Server Provider</label>
+            </div>
+            <div class="field">
+              <label for="dbMssqlMode">Connection Mode</label>
+              <select id="dbMssqlMode">
+                <option value="connectionString">Connection String (ADO.NET or mssql:// URI)</option>
+                <option value="params">Host &amp; Parameters</option>
+              </select>
+            </div>
+
+            <div id="dbMssqlConnStrFields">
+              <div class="field">
+                <label for="dbMssqlConnStr">Connection String</label>
+                <input id="dbMssqlConnStr" type="password" placeholder="Leave blank to keep existing connection string" />
+                <div id="dbMssqlConnStrHint" class="field-hint"></div>
+              </div>
+            </div>
+
+            <div id="dbMssqlParamsFields" class="hidden">
+              <div class="grid-2">
+                <div class="field">
+                  <label for="dbMssqlHost">Host</label>
+                  <input id="dbMssqlHost" type="text" placeholder="127.0.0.1" />
+                </div>
+                <div class="field">
+                  <label for="dbMssqlPort">Port</label>
+                  <input id="dbMssqlPort" type="number" min="1" max="65535" value="1433" />
+                </div>
+              </div>
+              <div class="grid-2">
+                <div class="field">
+                  <label for="dbMssqlUser">User</label>
+                  <input id="dbMssqlUser" type="text" placeholder="sa" />
+                </div>
+                <div class="field">
+                  <label for="dbMssqlPassword">Password</label>
+                  <input id="dbMssqlPassword" type="password" placeholder="Leave blank to keep existing" />
+                  <div id="dbMssqlPasswordHint" class="field-hint"></div>
+                </div>
+              </div>
+              <div class="field">
+                <label for="dbMssqlDatabase">Database</label>
+                <input id="dbMssqlDatabase" type="text" placeholder="master" />
+              </div>
+              <div class="grid-2">
+                <div class="checkbox-row">
+                  <input id="dbMssqlEncrypt" type="checkbox" />
+                  <label for="dbMssqlEncrypt">Encrypt (TLS)</label>
+                </div>
+                <div class="checkbox-row">
+                  <input id="dbMssqlTrustCert" type="checkbox" />
+                  <label for="dbMssqlTrustCert">Trust Server Certificate</label>
+                </div>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="dbMssqlAllowedTables">Allowed Tables (optional, comma or newline separated)</label>
+              <textarea id="dbMssqlAllowedTables" placeholder="dbo.Users, dbo.Orders (leave empty to allow all)"></textarea>
+            </div>
+
+            <div id="dbMssqlTestResult" class="test-result hidden"></div>
+
+            <div class="db-actions">
+              <button id="dbMssqlTestBtn" class="btn-secondary" type="button">Test Connection</button>
+              <button id="dbMssqlSaveBtn" class="btn-primary" type="submit">Save &amp; Apply</button>
+            </div>
+          </form>
+        </div>
+
+        <!-- MongoDB Card -->
+        <div class="db-card">
+          <div class="db-card-head">
+            <h2>MongoDB</h2>
+            <span id="dbMongoStatusBadge" class="badge badge-off">Disabled</span>
+          </div>
+          <div id="dbMongoTarget" class="db-target mono">Not configured</div>
+          <form id="dbMongoForm">
+            <div class="checkbox-row">
+              <input id="dbMongoEnabled" type="checkbox" />
+              <label for="dbMongoEnabled">Enable MongoDB Provider</label>
+            </div>
+            <div class="field">
+              <label for="dbMongoMode">Connection Mode</label>
+              <select id="dbMongoMode">
+                <option value="uri">Connection URI (mongodb:// or mongodb+srv://)</option>
+                <option value="params">Host &amp; Parameters</option>
+              </select>
+            </div>
+
+            <div id="dbMongoUriFields">
+              <div class="field">
+                <label for="dbMongoUri">MongoDB URI</label>
+                <input id="dbMongoUri" type="password" placeholder="Leave blank to keep existing URI" />
+                <div id="dbMongoUriHint" class="field-hint"></div>
+              </div>
+              <div class="field">
+                <label for="dbMongoUriDb">Database Name Override (optional)</label>
+                <input id="dbMongoUriDb" type="text" placeholder="Optional if included in URI" />
+              </div>
+            </div>
+
+            <div id="dbMongoParamsFields" class="hidden">
+              <div class="grid-2">
+                <div class="field">
+                  <label for="dbMongoHost">Host</label>
+                  <input id="dbMongoHost" type="text" placeholder="127.0.0.1" />
+                </div>
+                <div class="field">
+                  <label for="dbMongoPort">Port</label>
+                  <input id="dbMongoPort" type="number" min="1" max="65535" value="27017" />
+                </div>
+              </div>
+              <div class="grid-2">
+                <div class="field">
+                  <label for="dbMongoUser">User (optional)</label>
+                  <input id="dbMongoUser" type="text" />
+                </div>
+                <div class="field">
+                  <label for="dbMongoPassword">Password (optional)</label>
+                  <input id="dbMongoPassword" type="password" placeholder="Leave blank to keep existing" />
+                  <div id="dbMongoPasswordHint" class="field-hint"></div>
+                </div>
+              </div>
+              <div class="grid-2">
+                <div class="field">
+                  <label for="dbMongoDatabase">Database</label>
+                  <input id="dbMongoDatabase" type="text" placeholder="mydb" />
+                </div>
+                <div class="field">
+                  <label for="dbMongoAuthSource">Auth Source</label>
+                  <input id="dbMongoAuthSource" type="text" value="admin" />
+                </div>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="dbMongoAllowedCollections">Allowed Collections (optional, comma or newline separated)</label>
+              <textarea id="dbMongoAllowedCollections" placeholder="users, orders (leave empty to allow all)"></textarea>
+            </div>
+
+            <div id="dbMongoTestResult" class="test-result hidden"></div>
+
+            <div class="db-actions">
+              <button id="dbMongoTestBtn" class="btn-secondary" type="button">Test Connection</button>
+              <button id="dbMongoSaveBtn" class="btn-primary" type="submit">Save &amp; Apply</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- API Key Modal -->
+  <div id="apiKeyModalBackdrop" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="apiKeyModalTitle">New API Key</h3>
+        <button id="closeApiKeyModalBtn" class="btn-secondary btn-sm" type="button">Close</button>
+      </div>
+      <div id="apiKeyModalError" class="error-box hidden"></div>
+      <form id="apiKeyForm">
+        <div class="field">
+          <label for="akId">ID (unique identifier)</label>
+          <input id="akId" type="text" required placeholder="e.g. cursor-local" />
+          <div class="field-hint">Allowed: letters, numbers, ".", "_", "-"</div>
+        </div>
+        <div class="field">
+          <label for="akName">Name</label>
+          <input id="akName" type="text" required placeholder="e.g. Cursor Local Dev" />
+        </div>
+        <div class="field">
+          <label for="akKey">API Key Secret</label>
+          <input id="akKey" type="text" placeholder="Leave empty to auto-generate (create) or keep existing (edit)" />
+          <div id="akKeyHint" class="field-hint">Minimum 16 characters if specified manually.</div>
+        </div>
+        <div class="field">
+          <label for="akExpiresAt">Expires At (ISO-8601, optional)</label>
+          <input id="akExpiresAt" type="text" placeholder="e.g. 2027-01-01T00:00:00Z (blank = never expires)" />
+        </div>
+        <div class="checkbox-row">
+          <input id="akEnabled" type="checkbox" checked />
+          <label for="akEnabled">Enabled</label>
+        </div>
+        <div class="modal-footer">
+          <button id="cancelApiKeyBtn" class="btn-secondary" type="button">Cancel</button>
+          <button class="btn-primary" type="submit">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- OAuth Client Modal -->
+  <div id="oauthModalBackdrop" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="oauthModalTitle">New OAuth Client</h3>
+        <button id="closeOAuthModalBtn" class="btn-secondary btn-sm" type="button">Close</button>
+      </div>
+      <div id="oauthModalError" class="error-box hidden"></div>
+      <form id="oauthForm">
+        <div class="field">
+          <label for="ocClientId">Client ID</label>
+          <input id="ocClientId" type="text" required placeholder="e.g. user-an" />
+          <div class="field-hint">Allowed: letters, numbers, ".", "_", "-"</div>
+        </div>
+        <div class="field">
+          <label for="ocName">Display Name</label>
+          <input id="ocName" type="text" required placeholder="e.g. Nguyen Van An" />
+        </div>
+        <div class="field">
+          <label for="ocApprovalPassword">Approval Password (per user)</label>
+          <input id="ocApprovalPassword" type="password" placeholder="Min 6 characters" />
+          <div id="ocApprovalPasswordHint" class="field-hint">User enters this password on /oauth/authorize.</div>
+        </div>
+        <div class="field">
+          <label for="ocSecretMode">Client Secret Mode</label>
+          <select id="ocSecretMode">
+            <option value="none">Public PKCE (no client_secret)</option>
+            <option value="generate">Generate random client_secret</option>
+            <option value="custom">Set custom client_secret</option>
+            <option value="keep">Keep existing client_secret</option>
+          </select>
+        </div>
+        <div id="ocCustomSecretField" class="field hidden">
+          <label for="ocCustomSecret">Custom Client Secret</label>
+          <input id="ocCustomSecret" type="text" placeholder="Enter client_secret" />
+        </div>
+        <div class="field">
+          <label for="ocRedirectUris">Allowed Redirect URIs (one per line, optional)</label>
+          <textarea id="ocRedirectUris" placeholder="https://gemini.google.com/callback"></textarea>
+          <div class="field-hint">Leave blank to allow any HTTPS or localhost redirect URI.</div>
+        </div>
+        <div class="field">
+          <label for="ocScopes">Scopes (comma-separated)</label>
+          <input id="ocScopes" type="text" value="mcp:read" />
+        </div>
+        <div class="checkbox-row">
+          <input id="ocEnabled" type="checkbox" checked />
+          <label for="ocEnabled">Enabled</label>
+        </div>
+        <div class="modal-footer">
+          <button id="cancelOAuthBtn" class="btn-secondary" type="button">Cancel</button>
+          <button class="btn-primary" type="submit">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script>
+    (function () {
+      const state = {
+        apiKeys: [],
+        oauthClients: [],
+        summary: null,
+        databases: null,
+        editingApiKeyId: null,
+        editingOAuthClientId: null,
+      };
+
+      const el = (id) => document.getElementById(id);
+      const loginView = el('loginView');
+      const dashboardView = el('dashboardView');
+      const loginError = el('loginError');
+      const secretBanner = el('secretBanner');
+      const secretBannerBody = el('secretBannerBody');
+      const secretBannerTitle = el('secretBannerTitle');
+      const toastEl = el('toast');
+      let toastTimer = null;
+
+      function showToast(message, type) {
+        toastEl.textContent = message;
+        toastEl.className = 'toast ' + (type === 'err' ? 'err' : 'ok');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          toastEl.className = 'toast hidden';
+        }, 3200);
+      }
+
+      function showLogin(message) {
+        dashboardView.classList.add('hidden');
+        loginView.classList.remove('hidden');
+        if (message) {
+          loginError.textContent = message;
+          loginError.classList.remove('hidden');
+        } else {
+          loginError.classList.add('hidden');
+        }
+      }
+
+      function showDashboard() {
+        loginView.classList.add('hidden');
+        dashboardView.classList.remove('hidden');
+      }
+
+      function parseListInput(raw) {
+        return raw
+          .split(/[\r\n,]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+      }
+
+      function updateSummaryBar() {
+        const s = state.summary || {
+          apiKeys: { enabled: 0, total: 0 },
+          oauthClients: { enabled: 0, total: 0 },
+        };
+        const db = state.databases;
+        const providers = [];
+        if (db && db.mssql && db.mssql.enabled) providers.push('mssql');
+        if (db && db.mongo && db.mongo.enabled) providers.push('mongo');
+        el('summaryText').textContent =
+          'API Keys: ' + s.apiKeys.enabled + '/' + s.apiKeys.total + ' enabled  |  OAuth Clients: ' +
+          s.oauthClients.enabled + '/' + s.oauthClients.total + ' enabled  |  DB Providers: ' +
+          (providers.length > 0 ? providers.join(', ') : 'none');
+      }
+
+      async function apiFetch(url, options) {
+        const res = await fetch(url, {
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(options && options.headers ? options.headers : {}),
+          },
+          ...options,
+        });
+
+        if (res.status === 401 && !url.endsWith('/login')) {
+          showLogin('Session expired. Please sign in again.');
+          throw new Error('Unauthorized');
+        }
+
+        if (res.status === 204) {
+          return null;
+        }
+
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.error || data.message || ('Request failed (' + res.status + ')'));
+        }
+        return data;
+      }
+
+      function showSecretBanner(title, entries) {
+        secretBannerTitle.textContent = title;
+        secretBannerBody.innerHTML = '';
+        for (const entry of entries) {
+          const row = document.createElement('div');
+          row.className = 'secret-row';
+
+          const lbl = document.createElement('span');
+          lbl.style.minWidth = '120px';
+          lbl.style.color = 'var(--muted)';
+          lbl.textContent = entry.label + ':';
+
+          const code = document.createElement('code');
+          code.className = 'secret-value mono';
+          code.textContent = entry.value;
+
+          const copyBtn = document.createElement('button');
+          copyBtn.type = 'button';
+          copyBtn.className = 'btn-secondary btn-sm';
+          copyBtn.textContent = 'Copy';
+          copyBtn.addEventListener('click', async () => {
+            try {
+              await navigator.clipboard.writeText(entry.value);
+              showToast('Copied ' + entry.label, 'ok');
+            } catch {
+              showToast('Clipboard blocked; copy manually.', 'err');
+            }
+          });
+
+          row.append(lbl, code, copyBtn);
+          secretBannerBody.appendChild(row);
+        }
+        secretBanner.classList.remove('hidden');
+      }
+
+      function renderApiKeys() {
+        const tbody = el('apiKeysBody');
+        tbody.innerHTML = '';
+
+        if (state.apiKeys.length === 0) {
+          const tr = document.createElement('tr');
+          const td = document.createElement('td');
+          td.colSpan = 6;
+          td.className = 'empty-cell';
+          td.textContent = 'No API keys configured yet.';
+          tr.appendChild(td);
+          tbody.appendChild(tr);
+          return;
+        }
+
+        for (const item of state.apiKeys) {
+          const tr = document.createElement('tr');
+
+          const tdId = document.createElement('td');
+          tdId.className = 'mono';
+          tdId.textContent = item.id;
+
+          const tdName = document.createElement('td');
+          tdName.textContent = item.name;
+
+          const tdKey = document.createElement('td');
+          tdKey.className = 'mono';
+          tdKey.textContent = item.keyMasked;
+
+          const tdStatus = document.createElement('td');
+          const badge = document.createElement('span');
+          badge.className = 'badge ' + (item.enabled ? 'badge-ok' : 'badge-off');
+          badge.textContent = item.enabled ? 'Enabled' : 'Disabled';
+          tdStatus.appendChild(badge);
+
+          const tdExp = document.createElement('td');
+          tdExp.className = 'mono';
+          tdExp.textContent = item.expiresAt || 'Never';
+
+          const tdActions = document.createElement('td');
+          const actions = document.createElement('div');
+          actions.className = 'actions-cell';
+
+          const toggleBtn = document.createElement('button');
+          toggleBtn.type = 'button';
+          toggleBtn.className = 'btn-secondary btn-sm';
+          toggleBtn.textContent = item.enabled ? 'Disable' : 'Enable';
+          toggleBtn.addEventListener('click', () => toggleApiKey(item));
+
+          const editBtn = document.createElement('button');
+          editBtn.type = 'button';
+          editBtn.className = 'btn-secondary btn-sm';
+          editBtn.textContent = 'Edit';
+          editBtn.addEventListener('click', () => openApiKeyModal(item));
+
+          const rotateBtn = document.createElement('button');
+          rotateBtn.type = 'button';
+          rotateBtn.className = 'btn-secondary btn-sm';
+          rotateBtn.textContent = 'Rotate Key';
+          rotateBtn.addEventListener('click', () => rotateApiKey(item));
+
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'btn-danger btn-sm';
+          delBtn.textContent = 'Delete';
+          delBtn.addEventListener('click', () => deleteApiKey(item));
+
+          actions.append(toggleBtn, editBtn, rotateBtn, delBtn);
+          tdActions.appendChild(actions);
+
+          tr.append(tdId, tdName, tdKey, tdStatus, tdExp, tdActions);
+          tbody.appendChild(tr);
+        }
+      }
+
+      function renderOAuthClients() {
+        const tbody = el('oauthClientsBody');
+        tbody.innerHTML = '';
+
+        if (state.oauthClients.length === 0) {
+          const tr = document.createElement('tr');
+          const td = document.createElement('td');
+          td.colSpan = 7;
+          td.className = 'empty-cell';
+          td.textContent = 'No OAuth clients configured yet.';
+          tr.appendChild(td);
+          tbody.appendChild(tr);
+          return;
+        }
+
+        for (const client of state.oauthClients) {
+          const tr = document.createElement('tr');
+
+          const tdId = document.createElement('td');
+          tdId.className = 'mono';
+          tdId.textContent = client.clientId;
+
+          const tdName = document.createElement('td');
+          tdName.textContent = client.name;
+
+          const tdType = document.createElement('td');
+          const typeBadge = document.createElement('span');
+          typeBadge.className = 'badge ' + (client.hasClientSecret ? 'badge-info' : 'badge-warn');
+          typeBadge.textContent = client.hasClientSecret
+            ? 'Confidential (' + client.clientSecretMasked + ')'
+            : 'Public PKCE';
+          tdType.appendChild(typeBadge);
+
+          const tdRedirects = document.createElement('td');
+          tdRedirects.className = 'mono';
+          tdRedirects.textContent =
+            client.redirectUris.length > 0 ? client.redirectUris.join(', ') : 'Any HTTPS / localhost';
+
+          const tdScopes = document.createElement('td');
+          tdScopes.className = 'mono';
+          tdScopes.textContent = client.scopes.join(', ');
+
+          const tdStatus = document.createElement('td');
+          const badge = document.createElement('span');
+          badge.className = 'badge ' + (client.enabled ? 'badge-ok' : 'badge-off');
+          badge.textContent = client.enabled ? 'Enabled' : 'Disabled';
+          tdStatus.appendChild(badge);
+
+          const tdActions = document.createElement('td');
+          const actions = document.createElement('div');
+          actions.className = 'actions-cell';
+
+          const toggleBtn = document.createElement('button');
+          toggleBtn.type = 'button';
+          toggleBtn.className = 'btn-secondary btn-sm';
+          toggleBtn.textContent = client.enabled ? 'Disable' : 'Enable';
+          toggleBtn.addEventListener('click', () => toggleOAuthClient(client));
+
+          const editBtn = document.createElement('button');
+          editBtn.type = 'button';
+          editBtn.className = 'btn-secondary btn-sm';
+          editBtn.textContent = 'Edit';
+          editBtn.addEventListener('click', () => openOAuthModal(client));
+
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'btn-danger btn-sm';
+          delBtn.textContent = 'Delete';
+          delBtn.addEventListener('click', () => deleteOAuthClient(client));
+
+          actions.append(toggleBtn, editBtn, delBtn);
+          tdActions.appendChild(actions);
+
+          tr.append(tdId, tdName, tdType, tdRedirects, tdScopes, tdStatus, tdActions);
+          tbody.appendChild(tr);
+        }
+      }
+
+      function syncMssqlModeUI() {
+        const mode = el('dbMssqlMode').value;
+        el('dbMssqlConnStrFields').classList.toggle('hidden', mode !== 'connectionString');
+        el('dbMssqlParamsFields').classList.toggle('hidden', mode !== 'params');
+      }
+
+      function syncMongoModeUI() {
+        const mode = el('dbMongoMode').value;
+        el('dbMongoUriFields').classList.toggle('hidden', mode !== 'uri');
+        el('dbMongoParamsFields').classList.toggle('hidden', mode !== 'params');
+      }
+
+      function renderDatabases() {
+        if (!state.databases) return;
+        const mssql = state.databases.mssql;
+        const mongo = state.databases.mongo;
+
+        const mssqlBadge = el('dbMssqlStatusBadge');
+        if (!mssql.enabled) {
+          mssqlBadge.className = 'badge badge-off';
+          mssqlBadge.textContent = 'Disabled';
+        } else if (mssql.status && mssql.status.connected) {
+          mssqlBadge.className = 'badge badge-ok';
+          mssqlBadge.textContent = 'Connected';
+        } else {
+          mssqlBadge.className = 'badge badge-warn';
+          mssqlBadge.textContent = 'Enabled (Not Connected)';
+        }
+        el('dbMssqlTarget').textContent = mssql.status && mssql.status.target ? mssql.status.target : 'Not active';
+
+        el('dbMssqlEnabled').checked = Boolean(mssql.enabled);
+        el('dbMssqlMode').value = mssql.mode || 'connectionString';
+        el('dbMssqlConnStr').value = '';
+        el('dbMssqlConnStrHint').textContent = mssql.hasConnectionString
+          ? 'Current (masked): ' + mssql.connectionStringMasked
+          : 'No connection string stored yet.';
+        el('dbMssqlHost').value = mssql.host || '127.0.0.1';
+        el('dbMssqlPort').value = String(mssql.port || 1433);
+        el('dbMssqlUser').value = mssql.user || '';
+        el('dbMssqlPassword').value = '';
+        el('dbMssqlPasswordHint').textContent = mssql.hasPassword ? 'Password is set (leave blank to keep).' : 'No password stored.';
+        el('dbMssqlDatabase').value = mssql.database || '';
+        el('dbMssqlEncrypt').checked = Boolean(mssql.encrypt);
+        el('dbMssqlTrustCert').checked = mssql.trustServerCertificate !== false;
+        el('dbMssqlAllowedTables').value = (mssql.allowedTables || []).join(', ');
+        syncMssqlModeUI();
+
+        const mongoBadge = el('dbMongoStatusBadge');
+        if (!mongo.enabled) {
+          mongoBadge.className = 'badge badge-off';
+          mongoBadge.textContent = 'Disabled';
+        } else if (mongo.status && mongo.status.connected) {
+          mongoBadge.className = 'badge badge-ok';
+          mongoBadge.textContent = 'Connected';
+        } else {
+          mongoBadge.className = 'badge badge-warn';
+          mongoBadge.textContent = 'Enabled (Not Connected)';
+        }
+        el('dbMongoTarget').textContent = mongo.status && mongo.status.target ? mongo.status.target : 'Not active';
+
+        el('dbMongoEnabled').checked = Boolean(mongo.enabled);
+        el('dbMongoMode').value = mongo.mode || 'uri';
+        el('dbMongoUri').value = '';
+        el('dbMongoUriHint').textContent = mongo.hasUri
+          ? 'Current (masked): ' + mongo.uriMasked
+          : 'No URI stored yet.';
+        el('dbMongoUriDb').value = mongo.database || '';
+        el('dbMongoHost').value = mongo.host || '127.0.0.1';
+        el('dbMongoPort').value = String(mongo.port || 27017);
+        el('dbMongoUser').value = mongo.user || '';
+        el('dbMongoPassword').value = '';
+        el('dbMongoPasswordHint').textContent = mongo.hasPassword ? 'Password is set (leave blank to keep).' : 'No password stored.';
+        el('dbMongoDatabase').value = mongo.database || '';
+        el('dbMongoAuthSource').value = mongo.authSource || 'admin';
+        el('dbMongoAllowedCollections').value = (mongo.allowedCollections || []).join(', ');
+        syncMongoModeUI();
+      }
+
+      async function loadAllData() {
+        const [accData, dbData] = await Promise.all([
+          apiFetch('/admin/api/accounts', { method: 'GET' }),
+          apiFetch('/admin/api/databases', { method: 'GET' }),
+        ]);
+        state.apiKeys = accData.apiKeys || [];
+        state.oauthClients = accData.oauthClients || [];
+        state.summary = accData.summary || null;
+        state.databases = dbData;
+        updateSummaryBar();
+        renderApiKeys();
+        renderOAuthClients();
+        renderDatabases();
+      }
+
+      async function loadAccounts() {
+        const data = await apiFetch('/admin/api/accounts', { method: 'GET' });
+        state.apiKeys = data.apiKeys || [];
+        state.oauthClients = data.oauthClients || [];
+        state.summary = data.summary || null;
+        updateSummaryBar();
+        renderApiKeys();
+        renderOAuthClients();
+      }
+
+      async function loadDatabases() {
+        state.databases = await apiFetch('/admin/api/databases', { method: 'GET' });
+        updateSummaryBar();
+        renderDatabases();
+      }
+
+      function buildMssqlPayload() {
+        const mode = el('dbMssqlMode').value;
+        const payload = {
+          enabled: el('dbMssqlEnabled').checked,
+          mode,
+          allowedTables: parseListInput(el('dbMssqlAllowedTables').value),
+        };
+        if (mode === 'connectionString') {
+          const conn = el('dbMssqlConnStr').value.trim();
+          if (conn) {
+            payload.connectionString = conn;
+          }
+        } else {
+          payload.host = el('dbMssqlHost').value.trim();
+          payload.port = Number.parseInt(el('dbMssqlPort').value, 10) || 1433;
+          payload.user = el('dbMssqlUser').value.trim();
+          const pwd = el('dbMssqlPassword').value;
+          if (pwd) {
+            payload.password = pwd;
+          }
+          payload.database = el('dbMssqlDatabase').value.trim();
+          payload.encrypt = el('dbMssqlEncrypt').checked;
+          payload.trustServerCertificate = el('dbMssqlTrustCert').checked;
+        }
+        return payload;
+      }
+
+      function buildMongoPayload() {
+        const mode = el('dbMongoMode').value;
+        const payload = {
+          enabled: el('dbMongoEnabled').checked,
+          mode,
+          allowedCollections: parseListInput(el('dbMongoAllowedCollections').value),
+        };
+        if (mode === 'uri') {
+          const uri = el('dbMongoUri').value.trim();
+          if (uri) {
+            payload.uri = uri;
+          }
+          payload.database = el('dbMongoUriDb').value.trim();
+        } else {
+          payload.host = el('dbMongoHost').value.trim();
+          payload.port = Number.parseInt(el('dbMongoPort').value, 10) || 27017;
+          payload.user = el('dbMongoUser').value.trim();
+          const pwd = el('dbMongoPassword').value;
+          if (pwd) {
+            payload.password = pwd;
+          }
+          payload.database = el('dbMongoDatabase').value.trim();
+          payload.authSource = el('dbMongoAuthSource').value.trim() || 'admin';
+        }
+        return payload;
+      }
+
+      function showTestBanner(id, result) {
+        const box = el(id);
+        box.classList.remove('hidden', 'ok', 'err');
+        if (result.ok) {
+          box.classList.add('ok');
+          box.textContent = 'Connection succeeded: ' + (result.target || 'OK');
+        } else {
+          box.classList.add('err');
+          box.textContent = 'Connection failed: ' + (result.error || 'Unknown error');
+        }
+      }
+
+      async function toggleApiKey(item) {
+        try {
+          await apiFetch('/admin/api/api-keys/' + encodeURIComponent(item.id), {
+            method: 'PATCH',
+            body: JSON.stringify({ enabled: !item.enabled }),
+          });
+          await loadAccounts();
+          showToast('Updated API key "' + item.id + '"', 'ok');
+        } catch (err) {
+          showToast(err.message, 'err');
+        }
+      }
+
+      async function rotateApiKey(item) {
+        if (!confirm('Generate a new random secret for API key "' + item.id + '"? The old key will stop working immediately.')) {
+          return;
+        }
+        try {
+          const res = await apiFetch('/admin/api/api-keys/' + encodeURIComponent(item.id), {
+            method: 'PATCH',
+            body: JSON.stringify({ rotateKey: true }),
+          });
+          await loadAccounts();
+          if (res && res.rotatedKey) {
+            showSecretBanner('Rotated API Key "' + item.id + '" (copy now — shown once)', [
+              { label: 'Bearer Key', value: res.rotatedKey },
+            ]);
+          }
+          showToast('Rotated key for "' + item.id + '"', 'ok');
+        } catch (err) {
+          showToast(err.message, 'err');
+        }
+      }
+
+      async function deleteApiKey(item) {
+        if (!confirm('Delete API key "' + item.id + '"? This cannot be undone.')) {
+          return;
+        }
+        try {
+          await apiFetch('/admin/api/api-keys/' + encodeURIComponent(item.id), { method: 'DELETE' });
+          await loadAccounts();
+          showToast('Deleted API key "' + item.id + '"', 'ok');
+        } catch (err) {
+          showToast(err.message, 'err');
+        }
+      }
+
+      async function toggleOAuthClient(client) {
+        try {
+          await apiFetch('/admin/api/oauth-clients/' + encodeURIComponent(client.clientId), {
+            method: 'PATCH',
+            body: JSON.stringify({ enabled: !client.enabled }),
+          });
+          await loadAccounts();
+          showToast('Updated OAuth client "' + client.clientId + '"', 'ok');
+        } catch (err) {
+          showToast(err.message, 'err');
+        }
+      }
+
+      async function deleteOAuthClient(client) {
+        if (!confirm('Delete OAuth client "' + client.clientId + '"? Existing tokens for this client will be rejected immediately.')) {
+          return;
+        }
+        try {
+          await apiFetch('/admin/api/oauth-clients/' + encodeURIComponent(client.clientId), { method: 'DELETE' });
+          await loadAccounts();
+          showToast('Deleted OAuth client "' + client.clientId + '"', 'ok');
+        } catch (err) {
+          showToast(err.message, 'err');
+        }
+      }
+
+      // API Key Modal
+      function openApiKeyModal(item) {
+        state.editingApiKeyId = item ? item.id : null;
+        el('apiKeyModalTitle').textContent = item ? 'Edit API Key: ' + item.id : 'New API Key';
+        el('apiKeyModalError').classList.add('hidden');
+        el('akId').value = item ? item.id : '';
+        el('akId').disabled = Boolean(item);
+        el('akName').value = item ? item.name : '';
+        el('akKey').value = '';
+        el('akKeyHint').textContent = item
+          ? 'Leave blank to keep the existing key, or enter a new key (min 16 chars).'
+          : 'Leave blank to auto-generate a secure 64-char hex key, or enter manually (min 16 chars).';
+        el('akExpiresAt').value = item && item.expiresAt ? item.expiresAt : '';
+        el('akEnabled').checked = item ? item.enabled : true;
+        el('apiKeyModalBackdrop').classList.remove('hidden');
+      }
+
+      function closeApiKeyModal() {
+        el('apiKeyModalBackdrop').classList.add('hidden');
+      }
+
+      // OAuth Client Modal
+      function syncSecretModeUI() {
+        const mode = el('ocSecretMode').value;
+        el('ocCustomSecretField').classList.toggle('hidden', mode !== 'custom');
+      }
+
+      function openOAuthModal(client) {
+        state.editingOAuthClientId = client ? client.clientId : null;
+        el('oauthModalTitle').textContent = client ? 'Edit OAuth Client: ' + client.clientId : 'New OAuth Client';
+        el('oauthModalError').classList.add('hidden');
+        el('ocClientId').value = client ? client.clientId : '';
+        el('ocClientId').disabled = Boolean(client);
+        el('ocName').value = client ? client.name : '';
+        el('ocApprovalPassword').value = '';
+        el('ocApprovalPassword').required = !client;
+        el('ocApprovalPasswordHint').textContent = client
+          ? 'Leave blank to keep the current approval password, or enter a new password (min 6 chars).'
+          : 'Required (min 6 chars). The user enters this password on /oauth/authorize.';
+
+        const keepOpt = el('ocSecretMode').querySelector('option[value="keep"]');
+        keepOpt.hidden = !client;
+        el('ocSecretMode').value = client ? 'keep' : 'none';
+        el('ocCustomSecret').value = '';
+        syncSecretModeUI();
+
+        el('ocRedirectUris').value = client ? client.redirectUris.join('\n') : '';
+        el('ocScopes').value = client ? client.scopes.join(', ') : 'mcp:read';
+        el('ocEnabled').checked = client ? client.enabled : true;
+        el('oauthModalBackdrop').classList.remove('hidden');
+      }
+
+      function closeOAuthModal() {
+        el('oauthModalBackdrop').classList.add('hidden');
+      }
+
+      function switchTab(activeTabId) {
+        const tabs = [
+          ['tabApiKeys', 'panelApiKeys'],
+          ['tabOAuthClients', 'panelOAuthClients'],
+          ['tabDatabases', 'panelDatabases'],
+        ];
+        for (const [btnId, panelId] of tabs) {
+          const isActive = btnId === activeTabId;
+          el(btnId).classList.toggle('active', isActive);
+          el(panelId).classList.toggle('hidden', !isActive);
+        }
+      }
+
+      // Event bindings
+      el('loginForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        loginError.classList.add('hidden');
+        const password = el('adminPasswordInput').value;
+        try {
+          await apiFetch('/admin/login', {
+            method: 'POST',
+            body: JSON.stringify({ password }),
+          });
+          el('adminPasswordInput').value = '';
+          showDashboard();
+          await loadAllData();
+        } catch (err) {
+          loginError.textContent = err.message;
+          loginError.classList.remove('hidden');
+        }
+      });
+
+      el('logoutBtn').addEventListener('click', async () => {
+        await fetch('/admin/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => undefined);
+        secretBanner.classList.add('hidden');
+        showLogin('');
+      });
+
+      el('refreshBtn').addEventListener('click', async () => {
+        try {
+          await loadAllData();
+          showToast('Refreshed configuration', 'ok');
+        } catch (err) {
+          showToast(err.message, 'err');
+        }
+      });
+
+      el('closeSecretBannerBtn').addEventListener('click', () => {
+        secretBanner.classList.add('hidden');
+      });
+
+      el('tabApiKeys').addEventListener('click', () => switchTab('tabApiKeys'));
+      el('tabOAuthClients').addEventListener('click', () => switchTab('tabOAuthClients'));
+      el('tabDatabases').addEventListener('click', () => switchTab('tabDatabases'));
+
+      el('dbMssqlMode').addEventListener('change', syncMssqlModeUI);
+      el('dbMongoMode').addEventListener('change', syncMongoModeUI);
+
+      el('dbMssqlTestBtn').addEventListener('click', async () => {
+        const btn = el('dbMssqlTestBtn');
+        btn.disabled = true;
+        btn.textContent = 'Testing...';
+        try {
+          const res = await apiFetch('/admin/api/databases/mssql/test', {
+            method: 'POST',
+            body: JSON.stringify(buildMssqlPayload()),
+          });
+          showTestBanner('dbMssqlTestResult', res);
+        } catch (err) {
+          showTestBanner('dbMssqlTestResult', { ok: false, error: err.message });
+        } finally {
+          btn.disabled = false;
+          btn.textContent = 'Test Connection';
+        }
+      });
+
+      el('dbMssqlForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try {
+          await apiFetch('/admin/api/databases/mssql', {
+            method: 'PUT',
+            body: JSON.stringify(buildMssqlPayload()),
+          });
+          el('dbMssqlTestResult').classList.add('hidden');
+          await loadDatabases();
+          showToast('Saved & applied SQL Server config', 'ok');
+          setTimeout(() => loadDatabases().catch(() => undefined), 1500);
+        } catch (err) {
+          showToast(err.message, 'err');
+        }
+      });
+
+      el('dbMongoTestBtn').addEventListener('click', async () => {
+        const btn = el('dbMongoTestBtn');
+        btn.disabled = true;
+        btn.textContent = 'Testing...';
+        try {
+          const res = await apiFetch('/admin/api/databases/mongo/test', {
+            method: 'POST',
+            body: JSON.stringify(buildMongoPayload()),
+          });
+          showTestBanner('dbMongoTestResult', res);
+        } catch (err) {
+          showTestBanner('dbMongoTestResult', { ok: false, error: err.message });
+        } finally {
+          btn.disabled = false;
+          btn.textContent = 'Test Connection';
+        }
+      });
+
+      el('dbMongoForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try {
+          await apiFetch('/admin/api/databases/mongo', {
+            method: 'PUT',
+            body: JSON.stringify(buildMongoPayload()),
+          });
+          el('dbMongoTestResult').classList.add('hidden');
+          await loadDatabases();
+          showToast('Saved & applied MongoDB config', 'ok');
+          setTimeout(() => loadDatabases().catch(() => undefined), 1500);
+        } catch (err) {
+          showToast(err.message, 'err');
+        }
+      });
+
+      el('newApiKeyBtn').addEventListener('click', () => openApiKeyModal(null));
+      el('closeApiKeyModalBtn').addEventListener('click', closeApiKeyModal);
+      el('cancelApiKeyBtn').addEventListener('click', closeApiKeyModal);
+
+      el('apiKeyForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const errBox = el('apiKeyModalError');
+        errBox.classList.add('hidden');
+
+        const id = el('akId').value.trim();
+        const name = el('akName').value.trim();
+        const keyRaw = el('akKey').value.trim();
+        const expiresRaw = el('akExpiresAt').value.trim();
+        const enabled = el('akEnabled').checked;
+
+        try {
+          if (state.editingApiKeyId) {
+            const payload = {
+              name,
+              enabled,
+              expiresAt: expiresRaw ? expiresRaw : null,
+            };
+            if (keyRaw) {
+              payload.key = keyRaw;
+            }
+            const res = await apiFetch('/admin/api/api-keys/' + encodeURIComponent(state.editingApiKeyId), {
+              method: 'PATCH',
+              body: JSON.stringify(payload),
+            });
+            closeApiKeyModal();
+            await loadAccounts();
+            if (res && res.rotatedKey) {
+              showSecretBanner('Updated API Key "' + state.editingApiKeyId + '"', [
+                { label: 'Bearer Key', value: res.rotatedKey },
+              ]);
+            }
+            showToast('Saved API key "' + state.editingApiKeyId + '"', 'ok');
+          } else {
+            const payload = {
+              id,
+              name,
+              enabled,
+              expiresAt: expiresRaw ? expiresRaw : null,
+            };
+            if (keyRaw) {
+              payload.key = keyRaw;
+            }
+            const res = await apiFetch('/admin/api/api-keys', {
+              method: 'POST',
+              body: JSON.stringify(payload),
+            });
+            closeApiKeyModal();
+            await loadAccounts();
+            if (res && res.account && res.account.key) {
+              showSecretBanner('Created API Key "' + res.account.id + '" (copy now — shown once)', [
+                { label: 'Bearer Key', value: res.account.key },
+              ]);
+            }
+            showToast('Created API key "' + id + '"', 'ok');
+          }
+        } catch (err) {
+          errBox.textContent = err.message;
+          errBox.classList.remove('hidden');
+        }
+      });
+
+      el('newOAuthClientBtn').addEventListener('click', () => openOAuthModal(null));
+      el('closeOAuthModalBtn').addEventListener('click', closeOAuthModal);
+      el('cancelOAuthBtn').addEventListener('click', closeOAuthModal);
+      el('ocSecretMode').addEventListener('change', syncSecretModeUI);
+
+      el('oauthForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const errBox = el('oauthModalError');
+        errBox.classList.add('hidden');
+
+        const clientId = el('ocClientId').value.trim();
+        const name = el('ocName').value.trim();
+        const approvalPassword = el('ocApprovalPassword').value;
+        const secretMode = el('ocSecretMode').value;
+        const customSecret = el('ocCustomSecret').value.trim();
+        const redirectUris = el('ocRedirectUris')
+          .value.split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const scopes = el('ocScopes')
+          .value.split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const enabled = el('ocEnabled').checked;
+
+        try {
+          if (state.editingOAuthClientId) {
+            const payload = {
+              name,
+              enabled,
+              redirectUris,
+              scopes: scopes.length > 0 ? scopes : ['mcp:read'],
+            };
+            if (approvalPassword) {
+              payload.approvalPassword = approvalPassword;
+            }
+            if (secretMode === 'none') {
+              payload.clientSecret = null;
+            } else if (secretMode === 'generate') {
+              payload.generateSecret = true;
+            } else if (secretMode === 'custom') {
+              payload.clientSecret = customSecret;
+            }
+
+            const res = await apiFetch('/admin/api/oauth-clients/' + encodeURIComponent(state.editingOAuthClientId), {
+              method: 'PATCH',
+              body: JSON.stringify(payload),
+            });
+            closeOAuthModal();
+            await loadAccounts();
+            if (res && res.generatedSecret) {
+              showSecretBanner('Updated OAuth Client "' + state.editingOAuthClientId + '" (copy now — shown once)', [
+                { label: 'Client ID', value: state.editingOAuthClientId },
+                { label: 'Client Secret', value: res.generatedSecret },
+              ]);
+            }
+            showToast('Saved OAuth client "' + state.editingOAuthClientId + '"', 'ok');
+          } else {
+            const payload = {
+              clientId,
+              name,
+              approvalPassword,
+              enabled,
+              redirectUris,
+              scopes: scopes.length > 0 ? scopes : ['mcp:read'],
+            };
+            if (secretMode === 'generate') {
+              payload.generateSecret = true;
+            } else if (secretMode === 'custom') {
+              payload.clientSecret = customSecret;
+            } else {
+              payload.clientSecret = null;
+            }
+
+            const res = await apiFetch('/admin/api/oauth-clients', {
+              method: 'POST',
+              body: JSON.stringify(payload),
+            });
+            closeOAuthModal();
+            await loadAccounts();
+            const created = res && res.client ? res.client : null;
+            if (created) {
+              const entries = [{ label: 'Client ID', value: created.clientId }];
+              if (created.clientSecret) {
+                entries.push({ label: 'Client Secret', value: created.clientSecret });
+              }
+              showSecretBanner('Created OAuth Client "' + created.clientId + '" (copy now — shown once)', entries);
+            }
+            showToast('Created OAuth client "' + clientId + '"', 'ok');
+          }
+        } catch (err) {
+          errBox.textContent = err.message;
+          errBox.classList.remove('hidden');
+        }
+      });
+
+      // Boot: check if session cookie is already valid
+      (async function boot() {
+        try {
+          const res = await fetch('/admin/api/accounts', { credentials: 'same-origin' });
+          if (res.ok) {
+            await loadAllData();
+            showDashboard();
+          } else {
+            showLogin('');
+          }
+        } catch {
+          showLogin('');
+        }
+      })();
+    })();
+  </script>
+</body>
+</html>
