@@ -13,6 +13,31 @@ export function timingSafeEqualString(a: string, b: string): boolean {
   return crypto.timingSafeEqual(hashA, hashB);
 }
 
+const SCRYPT_SALT_BYTES = 16;
+const SCRYPT_KEY_LENGTH = 64;
+const SCRYPT_HASH_REGEX = /^scrypt\$([0-9a-f]{32})\$([0-9a-f]{128})$/;
+
+export function isApprovalPasswordHash(value: string): boolean {
+  return SCRYPT_HASH_REGEX.test(value);
+}
+
+export function hashApprovalPassword(plaintext: string): string {
+  const salt = crypto.randomBytes(SCRYPT_SALT_BYTES).toString('hex');
+  const derived = crypto.scryptSync(plaintext, salt, SCRYPT_KEY_LENGTH).toString('hex');
+  return `scrypt$${salt}$${derived}`;
+}
+
+export function verifyApprovalPasswordHash(candidatePassword: string, storedValue: string): boolean {
+  const match = SCRYPT_HASH_REGEX.exec(storedValue);
+  if (!match) {
+    return timingSafeEqualString(candidatePassword, storedValue);
+  }
+  const [, salt, expectedHex] = match;
+  const derived = crypto.scryptSync(candidatePassword, salt, SCRYPT_KEY_LENGTH);
+  const expected = Buffer.from(expectedHex, 'hex');
+  return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
+}
+
 /**
  * Validates that a redirect URI uses HTTPS or HTTP on localhost/loopback.
  */
@@ -91,6 +116,11 @@ const optionalClientSecretSchema = z.preprocess((val) => {
   return val;
 }, z.string().trim().min(1, 'clientSecret must not be empty when provided').max(512).nullable().optional().default(null));
 
+const RawApprovalPasswordSchema = z
+  .string()
+  .min(6, 'approvalPassword must be at least 6 characters')
+  .max(256, 'approvalPassword must be at most 256 characters');
+
 export const OAuthClientAccountSchema = z.object({
   clientId: z
     .string()
@@ -104,10 +134,7 @@ export const OAuthClientAccountSchema = z.object({
     .trim()
     .min(1, 'OAuth client name is required')
     .max(200, 'OAuth client name must be at most 200 characters'),
-  approvalPassword: z
-    .string()
-    .min(6, 'approvalPassword must be at least 6 characters')
-    .max(256, 'approvalPassword must be at most 256 characters'),
+  approvalPassword: RawApprovalPasswordSchema,
   enabled: z.boolean().default(true),
   redirectUris: z
     .array(
@@ -286,7 +313,7 @@ export class AccountStore {
   }
 
   reloadFromDisk(): AccountsSummary {
-    const validated = readAccountsFile(this.filePath);
+    const validated = readAndMigrateAccountsFile(this.filePath);
     this.data = validated;
     return this.getSummary();
   }
@@ -352,7 +379,7 @@ export class AccountStore {
     if (!candidatePassword) {
       return false;
     }
-    return timingSafeEqualString(candidatePassword, client.approvalPassword);
+    return verifyApprovalPasswordHash(candidatePassword, client.approvalPassword);
   }
 
   isRedirectUriAllowed(client: OAuthClientAccount, redirectUri: string): boolean {
@@ -403,11 +430,7 @@ export class AccountStore {
       const { nextData, result } = mutator(cloned);
       const validated = validateAccountsData(nextData);
 
-      const dir = path.dirname(this.filePath);
-      fs.mkdirSync(dir, { recursive: true });
-      const tmpPath = `${this.filePath}.tmp`;
-      fs.writeFileSync(tmpPath, `${JSON.stringify(validated, null, 2)}\n`, 'utf8');
-      fs.renameSync(tmpPath, this.filePath);
+      writeAccountsFileAtomically(this.filePath, validated);
 
       this.data = validated;
       this.notifyChange();
@@ -525,11 +548,19 @@ export class AccountStore {
         clientSecret = input.clientSecret.trim();
       }
 
+      const rawPasswordCheck = RawApprovalPasswordSchema.safeParse(input.approvalPassword);
+      if (!rawPasswordCheck.success) {
+        throw new AccountValidationError(formatZodIssues(rawPasswordCheck.error.issues));
+      }
+      const storedApprovalPassword = isApprovalPasswordHash(rawPasswordCheck.data)
+        ? rawPasswordCheck.data
+        : hashApprovalPassword(rawPasswordCheck.data);
+
       const candidate = OAuthClientAccountSchema.safeParse({
         clientId,
         clientSecret,
         name: input.name,
-        approvalPassword: input.approvalPassword,
+        approvalPassword: storedApprovalPassword,
         enabled: input.enabled ?? true,
         redirectUris: input.redirectUris ?? [],
         scopes: input.scopes && input.scopes.length > 0 ? input.scopes : ['mcp:read'],
@@ -569,10 +600,16 @@ export class AccountStore {
         }
       }
 
-      const nextApprovalPassword =
-        patch.approvalPassword !== undefined && patch.approvalPassword !== ''
-          ? patch.approvalPassword
-          : existing.approvalPassword;
+      let nextApprovalPassword = existing.approvalPassword;
+      if (patch.approvalPassword !== undefined && patch.approvalPassword !== '') {
+        const rawPasswordCheck = RawApprovalPasswordSchema.safeParse(patch.approvalPassword);
+        if (!rawPasswordCheck.success) {
+          throw new AccountValidationError(formatZodIssues(rawPasswordCheck.error.issues));
+        }
+        nextApprovalPassword = isApprovalPasswordHash(rawPasswordCheck.data)
+          ? rawPasswordCheck.data
+          : hashApprovalPassword(rawPasswordCheck.data);
+      }
 
       const candidate = OAuthClientAccountSchema.safeParse({
         clientId: existing.clientId,
@@ -653,11 +690,55 @@ function readAccountsFile(filePath: string): AccountsData {
   return validateAccountsData(parsedJson);
 }
 
+function writeAccountsFileAtomically(filePath: string, data: AccountsData): void {
+  const dir = path.dirname(filePath);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmpPath = `${filePath}.tmp`;
+  fs.writeFileSync(tmpPath, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
+  fs.renameSync(tmpPath, filePath);
+}
+
+function readAndMigrateAccountsFile(filePath: string): AccountsData {
+  const validated = readAccountsFile(filePath);
+  let migratedCount = 0;
+
+  const normalized: AccountsData = {
+    apiKeys: validated.apiKeys,
+    oauthClients: validated.oauthClients.map((client) => {
+      if (isApprovalPasswordHash(client.approvalPassword)) {
+        return client;
+      }
+      migratedCount += 1;
+      return {
+        ...client,
+        approvalPassword: hashApprovalPassword(client.approvalPassword),
+      };
+    }),
+  };
+
+  if (migratedCount > 0) {
+    try {
+      writeAccountsFileAtomically(filePath, normalized);
+      console.log(
+        `[Auth] Hashed ${migratedCount} plaintext OAuth approvalPassword(s) in "${filePath}".`,
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(
+        `[Auth] Hashed ${migratedCount} plaintext OAuth approvalPassword(s) in memory, but could not persist to "${filePath}" (${msg}).`,
+      );
+    }
+  }
+
+  return normalized;
+}
+
 /**
  * Loads and validates data/accounts.json synchronously on startup.
+ * Automatically hashes any plaintext OAuth approvalPassword values using scrypt.
  * Throws immediately if the file is missing, invalid JSON, or fails validation.
  */
 export function loadAccountStore(filePath = getDefaultAccountsFilePath()): AccountStore {
-  const validated = readAccountsFile(filePath);
+  const validated = readAndMigrateAccountsFile(filePath);
   return new AccountStore(filePath, validated);
 }

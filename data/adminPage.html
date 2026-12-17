@@ -2437,11 +2437,19 @@
       });
 
       el('refreshBtn').addEventListener('click', async () => {
+        const btn = el('refreshBtn');
+        btn.disabled = true;
+        btn.textContent = 'Refreshing...';
         try {
+          await apiFetch('/admin/api/reload', { method: 'POST' });
           await loadAllData();
-          showToast('Refreshed configuration', 'ok');
+          showToast('Reloaded accounts & databases from JSON files', 'ok');
+          setTimeout(() => loadDatabases().catch(() => undefined), 1200);
         } catch (err) {
           showToast(err.message, 'err');
+        } finally {
+          btn.disabled = false;
+          btn.textContent = 'Refresh';
         }
       });
 

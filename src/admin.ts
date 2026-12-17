@@ -418,12 +418,40 @@ export function registerAdminRoutes(
     res.status(200).json({ ok: true });
   });
 
-  // 4. List masked accounts + summary
+  // 4. List masked accounts + summary & reload from disk
   app.get('/admin/api/accounts', requireAdminSession, (_req: Request, res: Response) => {
     res.status(200).json({
       ...accountStore.listMaskedAccounts(),
       summary: accountStore.getSummary(),
     });
+  });
+
+  app.post('/admin/api/reload', requireAdminSession, async (_req: Request, res: Response) => {
+    try {
+      const summary = accountStore.reloadFromDisk();
+      databaseManager.reloadFromDisk();
+
+      if (redis) {
+        await redis.publishReload({ scope: 'accounts' });
+        const providers: McpProvider[] = ['mssql', 'mongo', 'pg'];
+        await Promise.all(providers.map((p) => redis.invalidateProviderCache(p)));
+        await redis.publishReload({ scope: 'databases' });
+      }
+
+      res.status(200).json({ ok: true, summary });
+    } catch (error) {
+      if (
+        error instanceof AccountValidationError ||
+        error instanceof AccountConflictError ||
+        error instanceof AccountNotFoundError ||
+        error instanceof DatabaseValidationError
+      ) {
+        handleAdminError(res, error);
+        return;
+      }
+      const msg = error instanceof Error ? error.message : 'Failed to reload configuration files.';
+      res.status(400).json({ error: msg });
+    }
   });
 
   // 5. API Keys CRUD
@@ -497,7 +525,8 @@ export function registerAdminRoutes(
         redirectUris: asOptionalStringArray(body.redirectUris),
         scopes: asOptionalStringArray(body.scopes),
       });
-      res.status(201).json({ client });
+      const { approvalPassword: _hashedApprovalPassword, ...safeClient } = client;
+      res.status(201).json({ client: safeClient });
     } catch (error) {
       handleAdminError(res, error);
     }
