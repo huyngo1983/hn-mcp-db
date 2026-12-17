@@ -323,6 +323,7 @@ export interface MaskedDatabasesConfig {
 }
 
 export interface DatabaseHealthStatus {
+  allowedProviders: McpProvider[] | null;
   providers: McpProvider[];
   sql: {
     enabled: boolean;
@@ -519,18 +520,48 @@ function buildPgClient(settings: PgSettings): PostgresClient | undefined {
  */
 export class DatabaseManager {
   private readonly filePath: string;
+  private readonly allowedProviders: Set<McpProvider> | null;
   private data: DatabasesData;
   private sqlClient?: SqlServerClient;
   private mongoClient?: MongoDbClient;
   private pgClient?: PostgresClient;
   private writeChain: Promise<void> = Promise.resolve();
+  private onChangeHandler?: (provider: McpProvider) => void | Promise<void>;
 
-  constructor(filePath: string, initialData: DatabasesData) {
+  constructor(
+    filePath: string,
+    initialData: DatabasesData,
+    allowedProviders: Set<McpProvider> | null = null,
+  ) {
     this.filePath = filePath;
+    this.allowedProviders = allowedProviders;
     this.data = initialData;
-    this.sqlClient = buildSqlClient(initialData.mssql);
-    this.mongoClient = buildMongoClient(initialData.mongo);
-    this.pgClient = buildPgClient(initialData.pg);
+    this.sqlClient = this.isProviderAllowedByEnv('mssql')
+      ? buildSqlClient(initialData.mssql)
+      : undefined;
+    this.mongoClient = this.isProviderAllowedByEnv('mongo')
+      ? buildMongoClient(initialData.mongo)
+      : undefined;
+    this.pgClient = this.isProviderAllowedByEnv('pg')
+      ? buildPgClient(initialData.pg)
+      : undefined;
+  }
+
+  isProviderAllowedByEnv(provider: McpProvider): boolean {
+    return this.allowedProviders === null || this.allowedProviders.has(provider);
+  }
+
+  setOnChange(handler: (provider: McpProvider) => void | Promise<void>): void {
+    this.onChangeHandler = handler;
+  }
+
+  private notifyChange(provider: McpProvider): void {
+    if (!this.onChangeHandler) {
+      return;
+    }
+    void Promise.resolve(this.onChangeHandler(provider)).catch((err: unknown) => {
+      console.error(`[DB] onChange hook error for ${provider}:`, err);
+    });
   }
 
   getFilePath(): string {
@@ -565,6 +596,8 @@ export class DatabaseManager {
 
   getHealthStatus(): DatabaseHealthStatus {
     return {
+      allowedProviders:
+        this.allowedProviders === null ? null : Array.from(this.allowedProviders),
       providers: this.getEnabledProviders(),
       sql: {
         enabled: Boolean(this.sqlClient),
@@ -842,6 +875,75 @@ export class DatabaseManager {
     return task;
   }
 
+  private applyMssqlSwap(nextData: DatabasesData): void {
+    const nextSqlClient = this.isProviderAllowedByEnv('mssql')
+      ? buildSqlClient(nextData.mssql)
+      : undefined;
+    const prevSqlClient = this.sqlClient;
+    this.sqlClient = nextSqlClient;
+
+    if (prevSqlClient) {
+      void prevSqlClient.close().catch((err: unknown) => {
+        console.error('[SQL] Error closing previous connection pool:', err);
+      });
+    }
+
+    this.warmupSqlClient(nextSqlClient);
+  }
+
+  private applyMongoSwap(nextData: DatabasesData): void {
+    const nextMongoClient = this.isProviderAllowedByEnv('mongo')
+      ? buildMongoClient(nextData.mongo)
+      : undefined;
+    const prevMongoClient = this.mongoClient;
+    this.mongoClient = nextMongoClient;
+
+    if (prevMongoClient) {
+      void prevMongoClient.close().catch((err: unknown) => {
+        console.error('[Mongo] Error closing previous client connection:', err);
+      });
+    }
+
+    this.warmupMongoClient(nextMongoClient);
+  }
+
+  private applyPgSwap(nextData: DatabasesData): void {
+    const nextPgClient = this.isProviderAllowedByEnv('pg')
+      ? buildPgClient(nextData.pg)
+      : undefined;
+    const prevPgClient = this.pgClient;
+    this.pgClient = nextPgClient;
+
+    if (prevPgClient) {
+      void prevPgClient.close().catch((err: unknown) => {
+        console.error('[PG] Error closing previous connection pool:', err);
+      });
+    }
+
+    this.warmupPgClient(nextPgClient);
+  }
+
+  reloadFromDisk(targetProvider?: McpProvider): void {
+    const nextData = readDatabasesFile(this.filePath);
+    this.data = nextData;
+
+    if (!targetProvider || targetProvider === 'mssql') {
+      if (this.isProviderAllowedByEnv('mssql')) {
+        this.applyMssqlSwap(nextData);
+      }
+    }
+    if (!targetProvider || targetProvider === 'mongo') {
+      if (this.isProviderAllowedByEnv('mongo')) {
+        this.applyMongoSwap(nextData);
+      }
+    }
+    if (!targetProvider || targetProvider === 'pg') {
+      if (this.isProviderAllowedByEnv('pg')) {
+        this.applyPgSwap(nextData);
+      }
+    }
+  }
+
   async updateMssql(patch: MssqlSettingsPatch): Promise<MaskedMssqlConfig> {
     return this.enqueueWrite(() => {
       const mergedMssql = this.mergeMssql(this.data.mssql, patch);
@@ -851,7 +953,9 @@ export class DatabaseManager {
         pg: this.data.pg,
       });
 
-      const nextSqlClient = buildSqlClient(validated.mssql);
+      const nextSqlClient = this.isProviderAllowedByEnv('mssql')
+        ? buildSqlClient(validated.mssql)
+        : undefined;
       this.persistAtomically(validated);
 
       const prevSqlClient = this.sqlClient;
@@ -865,6 +969,7 @@ export class DatabaseManager {
       }
 
       this.warmupSqlClient(nextSqlClient);
+      this.notifyChange('mssql');
       return this.getMaskedConfig().mssql;
     });
   }
@@ -878,7 +983,9 @@ export class DatabaseManager {
         pg: this.data.pg,
       });
 
-      const nextMongoClient = buildMongoClient(validated.mongo);
+      const nextMongoClient = this.isProviderAllowedByEnv('mongo')
+        ? buildMongoClient(validated.mongo)
+        : undefined;
       this.persistAtomically(validated);
 
       const prevMongoClient = this.mongoClient;
@@ -892,6 +999,7 @@ export class DatabaseManager {
       }
 
       this.warmupMongoClient(nextMongoClient);
+      this.notifyChange('mongo');
       return this.getMaskedConfig().mongo;
     });
   }
@@ -905,7 +1013,9 @@ export class DatabaseManager {
         pg: mergedPg,
       });
 
-      const nextPgClient = buildPgClient(validated.pg);
+      const nextPgClient = this.isProviderAllowedByEnv('pg')
+        ? buildPgClient(validated.pg)
+        : undefined;
       this.persistAtomically(validated);
 
       const prevPgClient = this.pgClient;
@@ -919,6 +1029,7 @@ export class DatabaseManager {
       }
 
       this.warmupPgClient(nextPgClient);
+      this.notifyChange('pg');
       return this.getMaskedConfig().pg;
     });
   }
@@ -1024,11 +1135,7 @@ export function getDefaultDatabasesFilePath(): string {
   return path.resolve(process.cwd(), 'data', 'databases.json');
 }
 
-/**
- * Loads and validates data/databases.json synchronously on startup.
- * Throws immediately if the file is missing, invalid JSON, or fails validation.
- */
-export function loadDatabaseManager(filePath = getDefaultDatabasesFilePath()): DatabaseManager {
+function readDatabasesFile(filePath: string): DatabasesData {
   if (!fs.existsSync(filePath)) {
     throw new Error(
       `Databases file not found at "${filePath}". Copy data/databases.example.json to data/databases.json and configure your databases.`,
@@ -1051,6 +1158,17 @@ export function loadDatabaseManager(filePath = getDefaultDatabasesFilePath()): D
     throw new Error(`Invalid JSON in databases file "${filePath}": ${msg}`);
   }
 
-  const validated = validateDatabasesData(parsedJson);
-  return new DatabaseManager(filePath, validated);
+  return validateDatabasesData(parsedJson);
+}
+
+/**
+ * Loads and validates data/databases.json synchronously on startup.
+ * Throws immediately if the file is missing, invalid JSON, or fails validation.
+ */
+export function loadDatabaseManager(
+  filePath = getDefaultDatabasesFilePath(),
+  allowedProviders: Set<McpProvider> | null = null,
+): DatabaseManager {
+  const validated = readDatabasesFile(filePath);
+  return new DatabaseManager(filePath, validated, allowedProviders);
 }

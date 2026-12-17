@@ -8,6 +8,7 @@ import {
   type AccountStore,
   type OAuthClientAccount,
 } from './accounts.js';
+import type { RedisCoordinator } from './redis.js';
 
 export { timingSafeEqualString };
 
@@ -312,6 +313,7 @@ export function registerOAuthRoutes(
   config: OAuthConfig,
   accountStore: AccountStore,
   approvalPageTemplate?: string,
+  redis?: RedisCoordinator,
 ): void {
   const template = approvalPageTemplate ?? loadApprovalPageTemplate();
   const authorizationCodes = new Map<string, AuthorizationCodeRecord>();
@@ -424,7 +426,7 @@ export function registerOAuthRoutes(
   });
 
   // 3b. Authorization Decision Processing (POST)
-  app.post('/oauth/authorize', (req: Request, res: Response) => {
+  app.post('/oauth/authorize', async (req: Request, res: Response) => {
     const rawScope = asString(req.body?.scope).trim();
     const params: AuthorizeParams = {
       clientId: asString(req.body?.client_id).trim(),
@@ -474,7 +476,7 @@ export function registerOAuthRoutes(
     pruneExpiredCodes();
 
     const code = crypto.randomBytes(32).toString('base64url');
-    authorizationCodes.set(code, {
+    const record: AuthorizationCodeRecord = {
       code,
       clientId: params.clientId,
       redirectUri: params.redirectUri,
@@ -483,7 +485,13 @@ export function registerOAuthRoutes(
       scope: params.scope,
       resource: params.resource || `${config.publicUrl}/mcp`,
       expiresAt: Date.now() + AUTH_CODE_TTL_MS,
-    });
+    };
+
+    if (redis) {
+      await redis.saveAuthCode(code, record, Math.floor(AUTH_CODE_TTL_MS / 1000));
+    } else {
+      authorizationCodes.set(code, record);
+    }
 
     const redirectUrl = new URL(params.redirectUri);
     redirectUrl.searchParams.set('code', code);
@@ -496,7 +504,7 @@ export function registerOAuthRoutes(
   });
 
   // 4. OAuth Token Endpoint (authorization_code + refresh_token)
-  app.post('/oauth/token', (req: Request, res: Response) => {
+  app.post('/oauth/token', async (req: Request, res: Response) => {
     setNoStoreHeaders(res);
 
     const grantType = asString(req.body?.grant_type).trim();
@@ -518,9 +526,14 @@ export function registerOAuthRoutes(
       }
 
       pruneExpiredCodes();
-      const record = authorizationCodes.get(code);
-      // Single-use code: remove immediately upon lookup.
-      authorizationCodes.delete(code);
+      let record: AuthorizationCodeRecord | null | undefined;
+      if (redis) {
+        record = await redis.consumeAuthCode(code);
+      } else {
+        record = authorizationCodes.get(code);
+        // Single-use code: remove immediately upon lookup.
+        authorizationCodes.delete(code);
+      }
 
       if (!record || record.expiresAt <= Date.now()) {
         sendOAuthError(res, 400, 'invalid_grant', 'Authorization code is invalid or expired.');

@@ -166,3 +166,29 @@ location /mcp {
 | **`EACCES` when saving in `/admin`** | Run `sudo chown -R 1000:1000 ./data` on the VPS host |
 | **Database connection refused from container** | If the DB is on the VPS host, use `host.docker.internal` (not `127.0.0.1`) and ensure the DB listens on the Docker bridge IP / `0.0.0.0` and is allowed by firewall. If the DB is in another container, attach it to the same Docker network and use the container name as host. |
 | **Updating after code changes** | Run `git pull && docker compose up -d --build` |
+
+---
+
+## 8. Multi-Container Split Mode (4 Containers + Redis)
+
+If you want separate containers for `mcp-admin`, `mcp-mssql`, `mcp-mongo`, and `mcp-pg` sharing `./data` and synced via Redis:
+
+1. Add Redis & multi-container variables to `.env`:
+   ```dotenv
+   REDIS_URL=redis://<redis-container-or-host>:6379
+   REDIS_PREFIX=hn-mcp-db
+   REDIS_CACHE_TTL_SECONDS=60
+
+   NPM_NETWORK=<your-npm-network-name>
+   REDIS_NETWORK=<your-redis-network-name>
+
+   ADMIN_PUBLIC_URL=https://mcp-admin.example.com
+   MSSQL_PUBLIC_URL=https://mcp-mssql.example.com
+   MONGO_PUBLIC_URL=https://mcp-mongo.example.com
+   PG_PUBLIC_URL=https://mcp-pg.example.com
+   ```
+2. Start all 4 containers:
+   ```bash
+   docker compose -f docker-compose.multi.yml up -d --build
+   ```
+3. In NPM, add 4 Proxy Hosts pointing to `hn-mcp-admin:3100`, `hn-mcp-mssql:3100`, `hn-mcp-mongo:3100`, and `hn-mcp-pg:3100` (with the `location /mcp` `proxy_buffering off;` block on the 3 MCP hosts).

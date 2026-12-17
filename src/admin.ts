@@ -13,10 +13,12 @@ import type { AppConfig } from './config.js';
 import {
   DatabaseValidationError,
   type DatabaseManager,
+  type McpProvider,
   type MongoSettingsPatch,
   type MssqlSettingsPatch,
   type PgSettingsPatch,
 } from './db/index.js';
+import { QUERY_LOG_TTL_SECONDS, type RedisCoordinator } from './redis.js';
 
 const ADMIN_SESSION_COOKIE = 'hn_mcp_admin_session';
 const ADMIN_SESSION_TTL_SECONDS = 4 * 3600; // 4 hours
@@ -81,7 +83,7 @@ function parseCookies(cookieHeader: string | undefined): Record<string, string> 
   return cookies;
 }
 
-function signAdminSession(tokenSecret: string): string {
+function signAdminSession(tokenSecret: string): { token: string; payload: AdminSessionPayload } {
   const nowSeconds = Math.floor(Date.now() / 1000);
   const payload: AdminSessionPayload = {
     type: 'admin_session',
@@ -97,7 +99,10 @@ function signAdminSession(tokenSecret: string): string {
     .createHmac('sha256', tokenSecret)
     .update(signingInput, 'utf8')
     .digest('base64url');
-  return `${signingInput}.${signature}`;
+  return {
+    token: `${signingInput}.${signature}`,
+    payload,
+  };
 }
 
 function verifyAdminSession(token: string, tokenSecret: string): AdminSessionPayload | null {
@@ -285,6 +290,7 @@ export function registerAdminRoutes(
   accountStore: AccountStore,
   databaseManager: DatabaseManager,
   adminPageTemplate?: string,
+  redis?: RedisCoordinator,
 ): void {
   if (!config.admin.enabled || !config.admin.password) {
     return;
@@ -305,14 +311,30 @@ export function registerAdminRoutes(
     }
   };
 
-  const requireAdminSession: RequestHandler = (req, res, next) => {
+  const requireAdminSession: RequestHandler = async (req, res, next) => {
     setNoStoreHeaders(res);
     const cookies = parseCookies(req.headers.cookie);
     const token = cookies[ADMIN_SESSION_COOKIE];
-    if (!token || !verifyAdminSession(token, tokenSecret)) {
+    const payload = token ? verifyAdminSession(token, tokenSecret) : null;
+    if (!payload) {
       res.status(401).json({ error: 'Unauthorized. Please sign in.' });
       return;
     }
+
+    if (redis) {
+      try {
+        const exists = await redis.hasAdminSession(payload.jti);
+        if (!exists) {
+          res.status(401).json({ error: 'Session expired or logged out. Please sign in.' });
+          return;
+        }
+      } catch (err) {
+        console.error('[Admin] Failed to verify session in Redis:', err);
+        res.status(500).json({ error: 'Failed to verify admin session.' });
+        return;
+      }
+    }
+
     next();
   };
 
@@ -326,8 +348,8 @@ export function registerAdminRoutes(
     res.status(200).type('html').send(template);
   });
 
-  // 2. Admin login (rate-limited per IP)
-  app.post('/admin/login', (req: Request, res: Response) => {
+  // 2. Admin login (rate-limited per IP; stores session in Redis when enabled)
+  app.post('/admin/login', async (req: Request, res: Response) => {
     setNoStoreHeaders(res);
     const nowMs = Date.now();
     pruneRateLimits(nowMs);
@@ -353,14 +375,45 @@ export function registerAdminRoutes(
     }
 
     failedLogins.delete(clientIp);
-    const sessionToken = signAdminSession(tokenSecret);
+    const { token: sessionToken, payload } = signAdminSession(tokenSecret);
+    if (redis) {
+      try {
+        await redis.saveAdminSession(
+          payload.jti,
+          {
+            jti: payload.jti,
+            sub: payload.sub,
+            ip: clientIp,
+            userAgent: req.get('user-agent') || 'unknown',
+            createdAt: new Date(payload.iat * 1000).toISOString(),
+            expiresAt: new Date(payload.exp * 1000).toISOString(),
+          },
+          ADMIN_SESSION_TTL_SECONDS,
+        );
+      } catch (err) {
+        console.error('[Admin] Failed to store session in Redis:', err);
+        res.status(500).json({ error: 'Failed to persist admin session.' });
+        return;
+      }
+    }
+
     res.setHeader('Set-Cookie', buildSessionCookie(sessionToken, ADMIN_SESSION_TTL_SECONDS, isHttps));
     res.status(200).json({ ok: true });
   });
 
-  // 3. Admin logout
-  app.post('/admin/logout', (_req: Request, res: Response) => {
+  // 3. Admin logout (removes session from Redis when enabled)
+  app.post('/admin/logout', async (req: Request, res: Response) => {
     setNoStoreHeaders(res);
+    if (redis) {
+      const cookies = parseCookies(req.headers.cookie);
+      const token = cookies[ADMIN_SESSION_COOKIE];
+      const payload = token ? verifyAdminSession(token, tokenSecret) : null;
+      if (payload) {
+        await redis.deleteAdminSession(payload.jti).catch((err: unknown) => {
+          console.error('[Admin] Failed to delete session from Redis:', err);
+        });
+      }
+    }
     res.setHeader('Set-Cookie', buildSessionCookie('', 0, isHttps));
     res.status(200).json({ ok: true });
   });
@@ -486,8 +539,26 @@ export function registerAdminRoutes(
   );
 
   // 7. Database Configurations (MSSQL, MongoDB & PostgreSQL) with hot-reload and connection test
-  app.get('/admin/api/databases', requireAdminSession, (_req: Request, res: Response) => {
-    res.status(200).json(databaseManager.getMaskedConfig());
+  app.get('/admin/api/databases', requireAdminSession, async (_req: Request, res: Response) => {
+    const masked = databaseManager.getMaskedConfig();
+    if (redis) {
+      const providers: McpProvider[] = ['mssql', 'mongo', 'pg'];
+      await Promise.all(
+        providers.map(async (provider) => {
+          if (databaseManager.isProviderAllowedByEnv(provider)) {
+            return;
+          }
+          const remote = await redis.getDbStatus(provider);
+          if (remote) {
+            masked[provider].status = {
+              connected: remote.connected,
+              target: remote.target,
+            };
+          }
+        }),
+      );
+    }
+    res.status(200).json(masked);
   });
 
   app.put('/admin/api/databases/mssql', requireAdminSession, async (req: Request, res: Response) => {
@@ -549,4 +620,52 @@ export function registerAdminRoutes(
       res.status(200).json(result);
     },
   );
+
+  // 8. Query Logs (1-hour sliding window stored in Redis)
+  app.get('/admin/api/logs', requireAdminSession, async (req: Request, res: Response) => {
+    if (!redis) {
+      res.status(200).json({
+        redisEnabled: false,
+        ttlSeconds: QUERY_LOG_TTL_SECONDS,
+        count: 0,
+        logs: [],
+      });
+      return;
+    }
+
+    const rawProvider = asOptionalString(req.query.provider)?.trim().toLowerCase();
+    const provider: McpProvider | undefined =
+      rawProvider === 'mssql' || rawProvider === 'mongo' || rawProvider === 'pg'
+        ? rawProvider
+        : undefined;
+
+    const rawStatus = asOptionalString(req.query.status)?.trim().toLowerCase();
+    const status: 'ok' | 'error' | undefined =
+      rawStatus === 'ok' || rawStatus === 'error' ? rawStatus : undefined;
+
+    const accountId = asOptionalString(req.query.accountId)?.trim() || undefined;
+    const rawLimit = asOptionalNumber(req.query.limit);
+    const limit = rawLimit !== undefined ? Math.max(1, Math.min(rawLimit, 500)) : 100;
+
+    const logs = await redis.getQueryLogs({
+      provider,
+      status,
+      accountId,
+      limit,
+    });
+
+    res.status(200).json({
+      redisEnabled: true,
+      ttlSeconds: QUERY_LOG_TTL_SECONDS,
+      count: logs.length,
+      logs,
+    });
+  });
+
+  app.delete('/admin/api/logs', requireAdminSession, async (_req: Request, res: Response) => {
+    if (redis) {
+      await redis.clearQueryLogs();
+    }
+    res.status(204).end();
+  });
 }

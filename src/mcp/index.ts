@@ -7,6 +7,7 @@ import type { MongoDbClient } from '../db/mongo.js';
 import type { PostgresClient } from '../db/pg.js';
 import type { SqlServerClient } from '../db/sql.js';
 import { verifyAccessToken } from '../oauth.js';
+import type { RedisCoordinator } from '../redis.js';
 import {
   extractMcpRequestContext,
   runWithMcpRequestContext,
@@ -22,22 +23,22 @@ export interface McpDataClients {
   pgClient?: PostgresClient;
 }
 
-export function createMcpServer(clients: McpDataClients): McpServer {
+export function createMcpServer(clients: McpDataClients, redis?: RedisCoordinator): McpServer {
   const server = new McpServer({
     name: 'database-mcp-server',
     version: '1.0.0',
   });
 
   if (clients.sqlClient) {
-    registerMssqlTools(server, clients.sqlClient);
+    registerMssqlTools(server, clients.sqlClient, redis);
   }
 
   if (clients.mongoClient) {
-    registerMongodbTools(server, clients.mongoClient);
+    registerMongodbTools(server, clients.mongoClient, redis);
   }
 
   if (clients.pgClient) {
-    registerPgTools(server, clients.pgClient);
+    registerPgTools(server, clients.pgClient, redis);
   }
 
   return server;
@@ -48,6 +49,7 @@ export function registerMcpRoutes(
   config: AppConfig,
   getClients: () => McpDataClients,
   accountStore: AccountStore,
+  redis?: RedisCoordinator,
 ): void {
   // Bearer authentication middleware for /mcp (supports API keys and OAuth access tokens)
   const authenticateMcpRequest: RequestHandler = (req, res, next) => {
@@ -110,7 +112,7 @@ export function registerMcpRoutes(
 
   // Stateless Streamable HTTP MCP endpoint
   app.post('/mcp', authenticateMcpRequest, async (req: Request, res: Response) => {
-    const mcpServer = createMcpServer(getClients());
+    const mcpServer = createMcpServer(getClients(), redis);
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
     });

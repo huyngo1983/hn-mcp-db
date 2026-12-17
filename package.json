@@ -17,6 +17,7 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "dotenv": "^17.2.0",
     "express": "^5.2.1",
+    "ioredis": "^6.2.0",
     "mongodb": "^6.15.0",
     "mssql": "^12.8.4",
     "pg": "^8.23.1",

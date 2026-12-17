@@ -5,6 +5,7 @@ import {
   MongoValidationError,
   type MongoDbClient,
 } from '../db/mongo.js';
+import { readThroughCache, type RedisCoordinator } from '../redis.js';
 import { logMcpToolCall } from './context.js';
 
 const READ_ONLY_ANNOTATIONS = {
@@ -31,7 +32,11 @@ function formatMongoError(action: string, error: unknown): { isError: true; cont
   };
 }
 
-export function registerMongodbTools(server: McpServer, mongoClient: MongoDbClient): void {
+export function registerMongodbTools(
+  server: McpServer,
+  mongoClient: MongoDbClient,
+  redis?: RedisCoordinator,
+): void {
   // Tool 1: mongo_list_collections
   server.registerTool(
     'mongo_list_collections',
@@ -44,7 +49,12 @@ export function registerMongodbTools(server: McpServer, mongoClient: MongoDbClie
     async () => {
       logMcpToolCall('mongodb', 'list_collections');
       try {
-        const collections = await mongoClient.listCollections();
+        const collections = await readThroughCache(
+          redis,
+          'mongo',
+          'list_collections',
+          () => mongoClient.listCollections(),
+        );
         return {
           content: [
             {
@@ -88,7 +98,12 @@ export function registerMongodbTools(server: McpServer, mongoClient: MongoDbClie
     async ({ collection, sampleSize }) => {
       logMcpToolCall('mongodb', 'describe_collection', { collection, sampleSize });
       try {
-        const description = await mongoClient.describeCollection(collection, sampleSize);
+        const description = await readThroughCache(
+          redis,
+          'mongo',
+          `describe_collection:${collection}:${sampleSize}`,
+          () => mongoClient.describeCollection(collection, sampleSize),
+        );
         return {
           content: [
             {
@@ -283,7 +298,12 @@ export function registerMongodbTools(server: McpServer, mongoClient: MongoDbClie
     async ({ collection }) => {
       logMcpToolCall('mongodb', 'list_indexes', { collection });
       try {
-        const indexes = await mongoClient.listIndexes(collection);
+        const indexes = await readThroughCache(
+          redis,
+          'mongo',
+          `list_indexes:${collection}`,
+          () => mongoClient.listIndexes(collection),
+        );
         return {
           content: [
             {

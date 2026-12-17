@@ -265,10 +265,30 @@ export class AccountStore {
   private readonly filePath: string;
   private data: AccountsData;
   private writeChain: Promise<void> = Promise.resolve();
+  private onChangeHandler?: () => void | Promise<void>;
 
   constructor(filePath: string, initialData: AccountsData) {
     this.filePath = filePath;
     this.data = initialData;
+  }
+
+  setOnChange(handler: () => void | Promise<void>): void {
+    this.onChangeHandler = handler;
+  }
+
+  private notifyChange(): void {
+    if (!this.onChangeHandler) {
+      return;
+    }
+    void Promise.resolve(this.onChangeHandler()).catch((err: unknown) => {
+      console.error('[Auth] onChange hook error:', err);
+    });
+  }
+
+  reloadFromDisk(): AccountsSummary {
+    const validated = readAccountsFile(this.filePath);
+    this.data = validated;
+    return this.getSummary();
   }
 
   getFilePath(): string {
@@ -390,6 +410,7 @@ export class AccountStore {
       fs.renameSync(tmpPath, this.filePath);
 
       this.data = validated;
+      this.notifyChange();
       return result;
     });
 
@@ -606,11 +627,7 @@ export function getDefaultAccountsFilePath(): string {
   return path.resolve(process.cwd(), 'data', 'accounts.json');
 }
 
-/**
- * Loads and validates data/accounts.json synchronously on startup.
- * Throws immediately if the file is missing, invalid JSON, or fails validation.
- */
-export function loadAccountStore(filePath = getDefaultAccountsFilePath()): AccountStore {
+function readAccountsFile(filePath: string): AccountsData {
   if (!fs.existsSync(filePath)) {
     throw new Error(
       `Accounts file not found at "${filePath}". Copy data/accounts.example.json to data/accounts.json and configure your accounts.`,
@@ -633,6 +650,14 @@ export function loadAccountStore(filePath = getDefaultAccountsFilePath()): Accou
     throw new Error(`Invalid JSON in accounts file "${filePath}": ${msg}`);
   }
 
-  const validated = validateAccountsData(parsedJson);
+  return validateAccountsData(parsedJson);
+}
+
+/**
+ * Loads and validates data/accounts.json synchronously on startup.
+ * Throws immediately if the file is missing, invalid JSON, or fails validation.
+ */
+export function loadAccountStore(filePath = getDefaultAccountsFilePath()): AccountStore {
+  const validated = readAccountsFile(filePath);
   return new AccountStore(filePath, validated);
 }

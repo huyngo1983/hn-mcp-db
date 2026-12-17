@@ -1,0 +1,76 @@
+x-mcp-common: &mcp-common
+  build:
+    context: .
+    dockerfile: Dockerfile
+  image: hn-mcp-db:latest
+  restart: unless-stopped
+  env_file:
+    - .env
+  expose:
+    - "3100"
+  volumes:
+    - ./data:/app/data
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  networks:
+    - npm_proxy
+    - redis_net
+  healthcheck:
+    test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3100/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+    interval: 30s
+    timeout: 5s
+    retries: 3
+    start_period: 10s
+
+services:
+  mcp-admin:
+    <<: *mcp-common
+    container_name: hn-mcp-admin
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3100"
+      PUBLIC_URL: ${ADMIN_PUBLIC_URL:-https://mcp-admin.example.com}
+      MCP_ENABLED: "false"
+      MCP_ALLOWED_PROVIDERS: "none"
+      ADMIN_UI_ENABLED: "true"
+
+  mcp-mssql:
+    <<: *mcp-common
+    container_name: hn-mcp-mssql
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3100"
+      PUBLIC_URL: ${MSSQL_PUBLIC_URL:-https://mcp-mssql.example.com}
+      MCP_ENABLED: "true"
+      MCP_ALLOWED_PROVIDERS: "mssql"
+      ADMIN_UI_ENABLED: "false"
+
+  mcp-mongo:
+    <<: *mcp-common
+    container_name: hn-mcp-mongo
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3100"
+      PUBLIC_URL: ${MONGO_PUBLIC_URL:-https://mcp-mongo.example.com}
+      MCP_ENABLED: "true"
+      MCP_ALLOWED_PROVIDERS: "mongo"
+      ADMIN_UI_ENABLED: "false"
+
+  mcp-pg:
+    <<: *mcp-common
+    container_name: hn-mcp-pg
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3100"
+      PUBLIC_URL: ${PG_PUBLIC_URL:-https://mcp-pg.example.com}
+      MCP_ENABLED: "true"
+      MCP_ALLOWED_PROVIDERS: "pg"
+      ADMIN_UI_ENABLED: "false"
+
+networks:
+  npm_proxy:
+    external: true
+    name: ${NPM_NETWORK:-proxy}
+  redis_net:
+    external: true
+    name: ${REDIS_NETWORK:-redis_default}

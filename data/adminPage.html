@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -24,7 +25,11 @@
       --warn-bg: rgba(245, 158, 11, 0.14);
       --warn-text: #fcd34d;
     }
-    * { box-sizing: border-box; }
+
+    * {
+      box-sizing: border-box;
+    }
+
     body {
       margin: 0;
       min-height: 100vh;
@@ -32,7 +37,11 @@
       background: var(--bg);
       color: var(--text);
     }
-    .hidden { display: none !important; }
+
+    .hidden {
+      display: none !important;
+    }
+
     .mono {
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       font-size: 0.84rem;
@@ -45,6 +54,7 @@
       place-items: center;
       padding: 20px;
     }
+
     .login-card {
       width: 100%;
       max-width: 420px;
@@ -54,10 +64,12 @@
       padding: 28px;
       box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
     }
+
     .login-card h1 {
       margin: 0 0 8px;
       font-size: 1.3rem;
     }
+
     .subtitle {
       margin: 0 0 20px;
       font-size: 0.9rem;
@@ -71,6 +83,7 @@
       margin: 0 auto;
       padding: 28px 20px 60px;
     }
+
     .topbar {
       display: flex;
       flex-wrap: wrap;
@@ -81,20 +94,24 @@
       padding-bottom: 18px;
       border-bottom: 1px solid var(--border);
     }
+
     .topbar h1 {
       margin: 0 0 4px;
       font-size: 1.4rem;
     }
+
     .summary-text {
       color: var(--muted);
       font-size: 0.875rem;
     }
+
     .tabs {
       display: flex;
       gap: 8px;
       margin-bottom: 18px;
       flex-wrap: wrap;
     }
+
     .tab-btn {
       background: var(--card);
       color: var(--muted);
@@ -104,6 +121,7 @@
       font-weight: 600;
       cursor: pointer;
     }
+
     .tab-btn.active {
       background: var(--accent);
       color: #fff;
@@ -117,6 +135,7 @@
       padding: 20px;
       box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
     }
+
     .panel-header {
       display: flex;
       justify-content: space-between;
@@ -125,6 +144,7 @@
       margin-bottom: 16px;
       flex-wrap: wrap;
     }
+
     .panel-header h2 {
       margin: 0;
       font-size: 1.05rem;
@@ -136,6 +156,7 @@
       grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
       gap: 20px;
     }
+
     .db-card {
       background: var(--card);
       border: 1px solid var(--border);
@@ -143,6 +164,7 @@
       padding: 20px;
       box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
     }
+
     .db-card-head {
       display: flex;
       justify-content: space-between;
@@ -150,21 +172,25 @@
       gap: 10px;
       margin-bottom: 6px;
     }
+
     .db-card-head h2 {
       margin: 0;
       font-size: 1.08rem;
     }
+
     .db-target {
       color: var(--muted);
       font-size: 0.82rem;
       margin-bottom: 16px;
       word-break: break-all;
     }
+
     .grid-2 {
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 12px;
     }
+
     .db-actions {
       display: flex;
       justify-content: flex-end;
@@ -172,6 +198,7 @@
       margin-top: 16px;
       flex-wrap: wrap;
     }
+
     .test-result {
       border-radius: 8px;
       padding: 10px 12px;
@@ -179,11 +206,13 @@
       font-size: 0.85rem;
       word-break: break-word;
     }
+
     .test-result.ok {
       background: var(--success-bg);
       color: #86efac;
       border: 1px solid rgba(34, 197, 94, 0.45);
     }
+
     .test-result.err {
       background: var(--danger-bg);
       color: var(--danger-text);
@@ -194,17 +223,21 @@
     .table-wrap {
       overflow-x: auto;
     }
+
     table {
       width: 100%;
       border-collapse: collapse;
       font-size: 0.9rem;
     }
-    th, td {
+
+    th,
+    td {
       text-align: left;
       padding: 12px 10px;
       border-bottom: 1px solid var(--border);
       vertical-align: middle;
     }
+
     th {
       color: var(--muted);
       font-weight: 600;
@@ -212,11 +245,193 @@
       text-transform: uppercase;
       letter-spacing: 0.04em;
     }
-    tr:last-child td { border-bottom: none; }
+
+    tr:last-child td {
+      border-bottom: none;
+    }
+
     .empty-cell {
       text-align: center;
       color: var(--muted);
       padding: 28px 12px;
+    }
+
+    .logs-toolbar {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      align-items: center;
+      margin-bottom: 14px;
+    }
+
+    .logs-toolbar select,
+    .logs-toolbar input {
+      width: auto;
+      min-width: 150px;
+    }
+
+    .log-detail {
+      width: 100%;
+      background: #0b1220;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+      word-break: break-word;
+      white-space: pre-wrap;
+      overflow-x: auto;
+      max-height: 360px;
+      font-size: 0.82rem;
+      color: #e2e8f0;
+      margin: 0;
+    }
+
+    tr.log-row-expanded td {
+      background: rgba(59, 130, 246, 0.08);
+      border-bottom-color: transparent;
+    }
+
+    tr.log-detail-row td {
+      background: rgba(15, 23, 42, 0.72);
+      padding: 12px 14px 16px;
+    }
+
+    .log-detail-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 8px;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    .log-detail-meta {
+      display: flex;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    .log-toggle-btn {
+      white-space: nowrap;
+    }
+
+    .logs-header-actions {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    .logs-refresh-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .logs-refresh-group select {
+      width: auto;
+      min-width: 120px;
+      padding: 7px 10px;
+      font-size: 0.84rem;
+    }
+
+    .logs-sec-input {
+      width: 78px !important;
+      min-width: 78px !important;
+      padding: 7px 9px !important;
+      font-size: 0.84rem !important;
+    }
+
+    .logs-refresh-status {
+      font-size: 0.78rem;
+      color: var(--muted);
+      white-space: nowrap;
+      min-width: 72px;
+    }
+
+    .logs-mode-switch {
+      display: inline-flex;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      background: #0f172a;
+    }
+
+    .logs-mode-btn {
+      background: transparent;
+      color: var(--muted);
+      border: none;
+      border-radius: 0;
+      padding: 7px 13px;
+      font-size: 0.82rem;
+      font-weight: 600;
+    }
+
+    .logs-mode-btn:hover:not(.active) {
+      color: var(--text);
+    }
+
+    .logs-mode-btn.active {
+      background: var(--accent);
+      color: #fff;
+    }
+
+    .log-op-summary {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .log-op-chain {
+      font-size: 0.8rem;
+      color: #cbd5e1;
+    }
+
+    .log-group-steps {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .log-step-card {
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+
+    .log-step-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 8px;
+    }
+
+    .log-step-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 0.84rem;
+    }
+
+    .log-step-index {
+      color: var(--muted);
+      font-weight: 700;
+    }
+
+    .info-box {
+      background: rgba(59, 130, 246, 0.12);
+      border: 1px solid rgba(59, 130, 246, 0.35);
+      color: #93c5fd;
+      border-radius: 8px;
+      padding: 10px 12px;
+      margin-bottom: 14px;
+      font-size: 0.875rem;
     }
 
     /* Badges & Buttons */
@@ -227,10 +442,26 @@
       font-size: 0.75rem;
       font-weight: 600;
     }
-    .badge-ok { background: var(--success-bg); color: #86efac; }
-    .badge-off { background: var(--danger-bg); color: var(--danger-text); }
-    .badge-info { background: rgba(59, 130, 246, 0.16); color: #93c5fd; }
-    .badge-warn { background: var(--warn-bg); color: var(--warn-text); }
+
+    .badge-ok {
+      background: var(--success-bg);
+      color: #86efac;
+    }
+
+    .badge-off {
+      background: var(--danger-bg);
+      color: var(--danger-text);
+    }
+
+    .badge-info {
+      background: rgba(59, 130, 246, 0.16);
+      color: #93c5fd;
+    }
+
+    .badge-warn {
+      background: var(--warn-bg);
+      color: var(--warn-text);
+    }
 
     button {
       font-family: inherit;
@@ -241,22 +472,46 @@
       border: none;
       padding: 8px 14px;
     }
-    button:disabled { opacity: 0.6; cursor: not-allowed; }
-    .btn-primary { background: var(--accent); color: #fff; }
-    .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+
+    button:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      color: #fff;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+    }
+
     .btn-secondary {
       background: transparent;
       color: var(--text);
       border: 1px solid var(--border);
     }
-    .btn-secondary:hover:not(:disabled) { border-color: #64748b; }
+
+    .btn-secondary:hover:not(:disabled) {
+      border-color: #64748b;
+    }
+
     .btn-danger {
       background: var(--danger-bg);
       color: var(--danger-text);
       border: 1px solid var(--danger-border);
     }
-    .btn-danger:hover:not(:disabled) { background: rgba(239, 68, 68, 0.25); }
-    .btn-sm { padding: 5px 10px; font-size: 0.8rem; }
+
+    .btn-danger:hover:not(:disabled) {
+      background: rgba(239, 68, 68, 0.25);
+    }
+
+    .btn-sm {
+      padding: 5px 10px;
+      font-size: 0.8rem;
+    }
+
     .actions-cell {
       display: flex;
       gap: 6px;
@@ -271,6 +526,7 @@
       margin-bottom: 6px;
       color: var(--text);
     }
+
     input[type="text"],
     input[type="password"],
     input[type="number"],
@@ -286,26 +542,44 @@
       font-size: 0.9rem;
       font-family: inherit;
     }
-    textarea { min-height: 76px; resize: vertical; }
-    input:focus, select:focus, textarea:focus {
+
+    textarea {
+      min-height: 76px;
+      resize: vertical;
+    }
+
+    input:focus,
+    select:focus,
+    textarea:focus {
       outline: 2px solid var(--accent);
       border-color: var(--accent);
     }
-    .field { margin-bottom: 14px; }
+
+    .field {
+      margin-bottom: 14px;
+    }
+
     .field-hint {
       margin-top: 4px;
       font-size: 0.78rem;
       color: var(--muted);
       word-break: break-all;
     }
+
     .checkbox-row {
       display: flex;
       align-items: center;
       gap: 8px;
       margin-bottom: 14px;
     }
-    .checkbox-row input { width: auto; }
-    .checkbox-row label { margin: 0; }
+
+    .checkbox-row input {
+      width: auto;
+    }
+
+    .checkbox-row label {
+      margin: 0;
+    }
 
     /* Alerts & Secret Reveal */
     .error-box {
@@ -317,6 +591,7 @@
       margin-bottom: 14px;
       font-size: 0.875rem;
     }
+
     .secret-banner {
       background: rgba(34, 197, 94, 0.12);
       border: 1px solid rgba(34, 197, 94, 0.45);
@@ -324,6 +599,7 @@
       padding: 16px;
       margin-bottom: 18px;
     }
+
     .secret-banner-head {
       display: flex;
       justify-content: space-between;
@@ -331,6 +607,7 @@
       gap: 10px;
       margin-bottom: 8px;
     }
+
     .secret-row {
       display: flex;
       align-items: center;
@@ -338,6 +615,7 @@
       margin-top: 8px;
       flex-wrap: wrap;
     }
+
     .secret-value {
       background: #0f172a;
       border: 1px solid var(--border);
@@ -357,6 +635,7 @@
       padding: 16px;
       z-index: 40;
     }
+
     .modal {
       width: 100%;
       max-width: 520px;
@@ -367,13 +646,19 @@
       border-radius: 14px;
       padding: 22px;
     }
+
     .modal-header {
       display: flex;
       justify-content: space-between;
       align-items: center;
       margin-bottom: 16px;
     }
-    .modal-header h3 { margin: 0; font-size: 1.1rem; }
+
+    .modal-header h3 {
+      margin: 0;
+      font-size: 1.1rem;
+    }
+
     .modal-footer {
       display: flex;
       justify-content: flex-end;
@@ -394,16 +679,26 @@
       font-size: 0.875rem;
       z-index: 60;
     }
-    .toast.ok { border-color: rgba(34, 197, 94, 0.6); color: #86efac; }
-    .toast.err { border-color: var(--danger-border); color: var(--danger-text); }
+
+    .toast.ok {
+      border-color: rgba(34, 197, 94, 0.6);
+      color: #86efac;
+    }
+
+    .toast.err {
+      border-color: var(--danger-border);
+      color: var(--danger-text);
+    }
   </style>
 </head>
+
 <body>
   <!-- Login View -->
   <section id="loginView" class="login-wrap">
     <div class="login-card">
       <h1>MCP Admin Manager</h1>
-      <p class="subtitle">Enter the server <code>ADMIN_PASSWORD</code> to manage accounts (<code>data/accounts.json</code>) and databases (<code>data/databases.json</code>).</p>
+      <p class="subtitle">Enter the server <code>ADMIN_PASSWORD</code> to manage accounts
+        (<code>data/accounts.json</code>) and databases (<code>data/databases.json</code>).</p>
       <div id="loginError" class="error-box hidden" role="alert"></div>
       <form id="loginForm">
         <div class="field">
@@ -440,6 +735,7 @@
       <button id="tabApiKeys" class="tab-btn active" type="button">API Keys</button>
       <button id="tabOAuthClients" class="tab-btn" type="button">OAuth Clients</button>
       <button id="tabDatabases" class="tab-btn" type="button">Databases</button>
+      <button id="tabLogs" class="tab-btn" type="button">Logs (1h)</button>
     </div>
 
     <!-- API Keys Tab -->
@@ -515,7 +811,8 @@
             <div id="dbMssqlConnStrFields">
               <div class="field">
                 <label for="dbMssqlConnStr">Connection String</label>
-                <input id="dbMssqlConnStr" type="password" placeholder="Leave blank to keep existing connection string" />
+                <input id="dbMssqlConnStr" type="password"
+                  placeholder="Leave blank to keep existing connection string" />
                 <div id="dbMssqlConnStrHint" class="field-hint"></div>
               </div>
             </div>
@@ -560,7 +857,8 @@
 
             <div class="field">
               <label for="dbMssqlAllowedTables">Allowed Tables (optional, comma or newline separated)</label>
-              <textarea id="dbMssqlAllowedTables" placeholder="dbo.Users, dbo.Orders (leave empty to allow all)"></textarea>
+              <textarea id="dbMssqlAllowedTables"
+                placeholder="dbo.Users, dbo.Orders (leave empty to allow all)"></textarea>
             </div>
 
             <div id="dbMssqlTestResult" class="test-result hidden"></div>
@@ -640,7 +938,8 @@
 
             <div class="field">
               <label for="dbMongoAllowedCollections">Allowed Collections (optional, comma or newline separated)</label>
-              <textarea id="dbMongoAllowedCollections" placeholder="users, orders (leave empty to allow all)"></textarea>
+              <textarea id="dbMongoAllowedCollections"
+                placeholder="users, orders (leave empty to allow all)"></textarea>
             </div>
 
             <div id="dbMongoTestResult" class="test-result hidden"></div>
@@ -721,7 +1020,8 @@
 
             <div class="field">
               <label for="dbPgAllowedTables">Allowed Tables (optional, comma or newline separated)</label>
-              <textarea id="dbPgAllowedTables" placeholder="public.users, public.orders (leave empty to allow all)"></textarea>
+              <textarea id="dbPgAllowedTables"
+                placeholder="public.users, public.orders (leave empty to allow all)"></textarea>
             </div>
 
             <div id="dbPgTestResult" class="test-result hidden"></div>
@@ -732,6 +1032,76 @@
             </div>
           </form>
         </div>
+      </div>
+    </div>
+
+    <!-- Logs Tab -->
+    <div id="panelLogs" class="panel hidden">
+      <div class="panel-header">
+        <h2>Query Execution Logs (Redis 1h Sliding Window)</h2>
+        <div class="logs-header-actions">
+          <div class="logs-refresh-group">
+            <select id="logsRefreshSelect" title="Auto-refresh interval">
+              <option value="0">Manual</option>
+              <option value="5">Auto: 5s</option>
+              <option value="10">Auto: 10s</option>
+              <option value="15">Auto: 15s</option>
+              <option value="30">Auto: 30s</option>
+              <option value="60">Auto: 60s</option>
+              <option value="custom">Custom (s)</option>
+            </select>
+            <input id="logsRefreshCustomSec" type="number" min="2" max="3600" value="10" class="hidden logs-sec-input" title="Auto-refresh interval in seconds (2–3600)" />
+            <span id="logsRefreshStatus" class="logs-refresh-status mono hidden"></span>
+          </div>
+          <button id="logsRefreshBtn" class="btn-secondary" type="button">Refresh</button>
+          <button id="logsClearBtn" class="btn-danger" type="button">Clear Logs</button>
+        </div>
+      </div>
+      <div id="logsDisabledNotice" class="info-box hidden">
+        Redis is not configured (<code>REDIS_URL</code> is empty). Configure Redis to retain and inspect 1-hour query
+        logs across containers.
+      </div>
+      <div class="logs-toolbar">
+        <div class="logs-mode-switch" role="group" aria-label="Logs view mode">
+          <button id="logsModeNormalBtn" type="button" class="logs-mode-btn active">Normal</button>
+          <button id="logsModeGroupBtn" type="button" class="logs-mode-btn">Group</button>
+        </div>
+        <select id="logGroupGapSec" class="hidden" title="Max time gap between operations in the same prompt group">
+          <option value="10">Gap ≤ 10s</option>
+          <option value="20" selected>Gap ≤ 20s</option>
+          <option value="30">Gap ≤ 30s</option>
+          <option value="60">Gap ≤ 60s</option>
+        </select>
+        <select id="logFilterProvider">
+          <option value="">All Providers</option>
+          <option value="mssql">mssql</option>
+          <option value="mongo">mongo</option>
+          <option value="pg">pg</option>
+        </select>
+        <select id="logFilterStatus">
+          <option value="">All Statuses</option>
+          <option value="ok">ok</option>
+          <option value="error">error</option>
+        </select>
+        <input id="logFilterAccount" type="text" placeholder="Filter by account ID/name" />
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>IP</th>
+              <th>Time</th>
+              <th>Provider</th>
+              <th>Operation</th>
+              <th>Account</th>
+              <th>Status</th>
+              <th>Duration</th>
+              <th>Rows</th>
+              <th>Details</th>
+            </tr>
+          </thead>
+          <tbody id="logsBody"></tbody>
+        </table>
       </div>
     </div>
   </section>
@@ -865,6 +1235,7 @@
       }
 
       function showLogin(message) {
+        stopLogsAutoRefresh();
         dashboardView.classList.add('hidden');
         loginView.classList.remove('hidden');
         if (message) {
@@ -1527,16 +1898,516 @@
         el('oauthModalBackdrop').classList.add('hidden');
       }
 
+      const logsState = {
+        items: [],
+        redisEnabled: true,
+        mode: 'normal',
+        gapSec: 20,
+        expandedNormalIds: new Set(),
+        expandedGroupKeys: new Set(),
+        isLoading: false,
+        refreshTimer: null,
+        countdownTimer: null,
+        nextRefreshAt: 0,
+      };
+
+      function getLogsRefreshIntervalSec() {
+        const selectVal = el('logsRefreshSelect').value;
+        if (selectVal === '0') return 0;
+        if (selectVal === 'custom') {
+          const parsed = Number.parseInt(el('logsRefreshCustomSec').value, 10);
+          if (!Number.isFinite(parsed)) return 10;
+          return Math.min(3600, Math.max(2, parsed));
+        }
+        const parsed = Number.parseInt(selectVal, 10);
+        return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+      }
+
+      function updateLogsRefreshStatus() {
+        const statusEl = el('logsRefreshStatus');
+        if (!logsState.refreshTimer || !logsState.nextRefreshAt) {
+          statusEl.classList.add('hidden');
+          statusEl.textContent = '';
+          return;
+        }
+        const remaining = Math.max(0, Math.ceil((logsState.nextRefreshAt - Date.now()) / 1000));
+        statusEl.textContent = 'Next: ' + remaining + 's';
+        statusEl.classList.remove('hidden');
+      }
+
+      function stopLogsAutoRefresh() {
+        if (logsState.refreshTimer) {
+          clearInterval(logsState.refreshTimer);
+          logsState.refreshTimer = null;
+        }
+        if (logsState.countdownTimer) {
+          clearInterval(logsState.countdownTimer);
+          logsState.countdownTimer = null;
+        }
+        logsState.nextRefreshAt = 0;
+        const statusEl = el('logsRefreshStatus');
+        if (statusEl) {
+          statusEl.classList.add('hidden');
+          statusEl.textContent = '';
+        }
+      }
+
+      function syncLogsAutoRefresh() {
+        stopLogsAutoRefresh();
+        const isLogsVisible =
+          !dashboardView.classList.contains('hidden') &&
+          !el('panelLogs').classList.contains('hidden');
+        const intervalSec = getLogsRefreshIntervalSec();
+        if (!isLogsVisible || intervalSec <= 0) {
+          return;
+        }
+        const intervalMs = intervalSec * 1000;
+        logsState.nextRefreshAt = Date.now() + intervalMs;
+        logsState.refreshTimer = setInterval(() => {
+          logsState.nextRefreshAt = Date.now() + intervalMs;
+          loadLogs(true).catch(() => undefined);
+        }, intervalMs);
+        logsState.countdownTimer = setInterval(updateLogsRefreshStatus, 1000);
+        updateLogsRefreshStatus();
+      }
+
+      function setLogsViewMode(mode) {
+        logsState.mode = mode === 'group' ? 'group' : 'normal';
+        el('logsModeNormalBtn').classList.toggle('active', logsState.mode === 'normal');
+        el('logsModeGroupBtn').classList.toggle('active', logsState.mode === 'group');
+        el('logGroupGapSec').classList.toggle('hidden', logsState.mode !== 'group');
+        renderLogs(logsState.items, logsState.redisEnabled);
+      }
+
       function switchTab(activeTabId) {
         const tabs = [
           ['tabApiKeys', 'panelApiKeys'],
           ['tabOAuthClients', 'panelOAuthClients'],
           ['tabDatabases', 'panelDatabases'],
+          ['tabLogs', 'panelLogs'],
         ];
         for (const [btnId, panelId] of tabs) {
           const isActive = btnId === activeTabId;
           el(btnId).classList.toggle('active', isActive);
           el(panelId).classList.toggle('hidden', !isActive);
+        }
+        if (activeTabId === 'tabLogs') {
+          loadLogs().catch((err) => showToast(err.message, 'err'));
+          syncLogsAutoRefresh();
+        } else {
+          stopLogsAutoRefresh();
+        }
+      }
+
+      function formatLogDetails(entry) {
+        const parts = [];
+        if (entry.collection) parts.push('collection: ' + entry.collection);
+        if (entry.query) parts.push(entry.query);
+        if (entry.params) parts.push('params: ' + JSON.stringify(entry.params, null, 2));
+        if (entry.error) parts.push('error: ' + entry.error);
+        return parts.join('\n') || '-';
+      }
+
+      function getEntryKey(entry) {
+        return entry.id || [entry.timestamp, entry.provider, entry.operation, entry.durationMs].join('|');
+      }
+
+      function formatOperationChain(entries) {
+        const parts = [];
+        for (const entry of entries) {
+          const op = entry.operation || 'unknown';
+          const last = parts[parts.length - 1];
+          if (last && last.op === op) {
+            last.count += 1;
+          } else {
+            parts.push({ op, count: 1 });
+          }
+        }
+        return parts.map((p) => (p.count > 1 ? p.op + ' ×' + p.count : p.op)).join(' → ');
+      }
+
+      function groupLogEntries(logs, gapSeconds) {
+        const gapMs = Math.max(1, gapSeconds) * 1000;
+        const sortedAsc = [...logs].sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
+        const activeByIdentity = new Map();
+        const groups = [];
+
+        for (const entry of sortedAsc) {
+          const ts = Date.parse(entry.timestamp) || 0;
+          const identityKey = (entry.accountId || '-') + '|' + (entry.ip || '-');
+          const current = activeByIdentity.get(identityKey);
+
+          if (current && ts - current.lastTs <= gapMs) {
+            current.entries.push(entry);
+            current.lastTs = ts;
+            if (!current.accountName && entry.accountName) {
+              current.accountName = entry.accountName;
+            }
+          } else {
+            const group = {
+              key: identityKey + '|' + ts,
+              ip: entry.ip || '-',
+              accountId: entry.accountId || '-',
+              accountName: entry.accountName || '',
+              startTs: ts,
+              lastTs: ts,
+              entries: [entry],
+            };
+            activeByIdentity.set(identityKey, group);
+            groups.push(group);
+          }
+        }
+
+        groups.sort((a, b) => b.lastTs - a.lastTs);
+        return groups;
+      }
+
+      function buildCopyButton(text) {
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'btn-secondary btn-sm';
+        copyBtn.textContent = 'Copy';
+        copyBtn.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(text);
+            showToast('Copied query details.', 'ok');
+          } catch {
+            showToast('Clipboard blocked; copy manually.', 'err');
+          }
+        });
+        return copyBtn;
+      }
+
+      function renderNormalLogs(tbody, logs) {
+        for (const entry of logs) {
+          const entryKey = getEntryKey(entry);
+          const isInitiallyExpanded = logsState.expandedNormalIds.has(entryKey);
+
+          const tr = document.createElement('tr');
+          if (isInitiallyExpanded) tr.classList.add('log-row-expanded');
+
+          const tdIp = document.createElement('td');
+          tdIp.className = 'mono';
+          tdIp.textContent = entry.ip || '-';
+
+          const tdTime = document.createElement('td');
+          tdTime.className = 'mono';
+          tdTime.textContent = new Date(entry.timestamp).toLocaleTimeString();
+
+          const tdProvider = document.createElement('td');
+          const pBadge = document.createElement('span');
+          pBadge.className = 'badge badge-info';
+          pBadge.textContent = entry.provider;
+          tdProvider.appendChild(pBadge);
+
+          const tdOp = document.createElement('td');
+          tdOp.className = 'mono';
+          tdOp.textContent = entry.operation;
+
+          const tdAcc = document.createElement('td');
+          tdAcc.className = 'mono';
+          tdAcc.textContent = entry.accountId || '-';
+
+          const tdStatus = document.createElement('td');
+          const sBadge = document.createElement('span');
+          sBadge.className = 'badge ' + (entry.status === 'ok' ? 'badge-ok' : 'badge-off');
+          sBadge.textContent = entry.status;
+          tdStatus.appendChild(sBadge);
+
+          const tdDur = document.createElement('td');
+          tdDur.className = 'mono';
+          tdDur.textContent = entry.durationMs + 'ms';
+
+          const tdCount = document.createElement('td');
+          tdCount.className = 'mono';
+          tdCount.textContent = entry.resultCount !== undefined ? String(entry.resultCount) : '-';
+
+          const detailsText = formatLogDetails(entry);
+
+          const tdDetail = document.createElement('td');
+          const toggleBtn = document.createElement('button');
+          toggleBtn.type = 'button';
+          toggleBtn.className = 'btn-secondary btn-sm log-toggle-btn';
+          toggleBtn.setAttribute('aria-expanded', String(isInitiallyExpanded));
+          toggleBtn.textContent = isInitiallyExpanded ? '▾ Collapse' : '▸ Expand';
+          tdDetail.appendChild(toggleBtn);
+
+          tr.append(tdIp, tdTime, tdProvider, tdOp, tdAcc, tdStatus, tdDur, tdCount, tdDetail);
+
+          const detailTr = document.createElement('tr');
+          detailTr.className = 'log-detail-row' + (isInitiallyExpanded ? '' : ' hidden');
+
+          const detailTd = document.createElement('td');
+          detailTd.colSpan = 9;
+
+          const detailHeader = document.createElement('div');
+          detailHeader.className = 'log-detail-header';
+
+          const detailMeta = document.createElement('div');
+          detailMeta.className = 'log-detail-meta mono';
+
+          const metaTime = document.createElement('span');
+          metaTime.textContent = 'Time: ' + entry.timestamp;
+          detailMeta.appendChild(metaTime);
+
+          if (entry.target) {
+            const metaTarget = document.createElement('span');
+            metaTarget.textContent = 'Target: ' + entry.target;
+            detailMeta.appendChild(metaTarget);
+          }
+          if (entry.accountName) {
+            const metaAccount = document.createElement('span');
+            metaAccount.textContent = 'Account: ' + entry.accountName;
+            detailMeta.appendChild(metaAccount);
+          }
+          if (entry.ip) {
+            const metaIp = document.createElement('span');
+            metaIp.textContent = 'IP: ' + entry.ip;
+            detailMeta.appendChild(metaIp);
+          }
+
+          detailHeader.appendChild(detailMeta);
+          if (detailsText !== '-') {
+            detailHeader.appendChild(buildCopyButton(detailsText));
+          }
+
+          const pre = document.createElement('pre');
+          pre.className = 'log-detail mono';
+          pre.textContent = detailsText !== '-' ? detailsText : 'No query or parameter details.';
+
+          detailTd.append(detailHeader, pre);
+          detailTr.appendChild(detailTd);
+
+          toggleBtn.addEventListener('click', () => {
+            const isExpanded = !detailTr.classList.toggle('hidden');
+            tr.classList.toggle('log-row-expanded', isExpanded);
+            toggleBtn.setAttribute('aria-expanded', String(isExpanded));
+            toggleBtn.textContent = isExpanded ? '▾ Collapse' : '▸ Expand';
+            if (isExpanded) {
+              logsState.expandedNormalIds.add(entryKey);
+            } else {
+              logsState.expandedNormalIds.delete(entryKey);
+            }
+          });
+
+          tbody.append(tr, detailTr);
+        }
+      }
+
+      function renderGroupedLogs(tbody, logs) {
+        const groups = groupLogEntries(logs, logsState.gapSec);
+
+        for (const group of groups) {
+          const isInitiallyExpanded = logsState.expandedGroupKeys.has(group.key);
+          const count = group.entries.length;
+          const totalDurationMs = group.entries.reduce((sum, e) => sum + (Number(e.durationMs) || 0), 0);
+          let hasRows = false;
+          const totalRows = group.entries.reduce((sum, e) => {
+            if (e.resultCount !== undefined) {
+              hasRows = true;
+              return sum + Number(e.resultCount);
+            }
+            return sum;
+          }, 0);
+          const errCount = group.entries.filter((e) => e.status !== 'ok').length;
+          const providers = [...new Set(group.entries.map((e) => e.provider))];
+
+          const startStr = new Date(group.startTs).toLocaleTimeString();
+          const endStr = new Date(group.lastTs).toLocaleTimeString();
+          const timeRangeText = startStr === endStr ? startStr : startStr + ' – ' + endStr;
+
+          const tr = document.createElement('tr');
+          if (isInitiallyExpanded) tr.classList.add('log-row-expanded');
+
+          const tdIp = document.createElement('td');
+          tdIp.className = 'mono';
+          tdIp.textContent = group.ip;
+
+          const tdTime = document.createElement('td');
+          tdTime.className = 'mono';
+          tdTime.textContent = timeRangeText;
+
+          const tdProvider = document.createElement('td');
+          const providerWrap = document.createElement('div');
+          providerWrap.style.display = 'flex';
+          providerWrap.style.gap = '4px';
+          providerWrap.style.flexWrap = 'wrap';
+          for (const prov of providers) {
+            const pBadge = document.createElement('span');
+            pBadge.className = 'badge badge-info';
+            pBadge.textContent = prov;
+            providerWrap.appendChild(pBadge);
+          }
+          tdProvider.appendChild(providerWrap);
+
+          const tdOp = document.createElement('td');
+          const opSummary = document.createElement('div');
+          opSummary.className = 'log-op-summary';
+          const countBadge = document.createElement('span');
+          countBadge.className = 'badge badge-warn';
+          countBadge.textContent = count + (count === 1 ? ' op' : ' ops');
+          const opChain = document.createElement('span');
+          opChain.className = 'mono log-op-chain';
+          opChain.textContent = formatOperationChain(group.entries);
+          opSummary.append(countBadge, opChain);
+          tdOp.appendChild(opSummary);
+
+          const tdAcc = document.createElement('td');
+          tdAcc.className = 'mono';
+          tdAcc.textContent = group.accountId;
+
+          const tdStatus = document.createElement('td');
+          const sBadge = document.createElement('span');
+          sBadge.className = 'badge ' + (errCount === 0 ? 'badge-ok' : 'badge-off');
+          sBadge.textContent = errCount === 0 ? 'ok' : errCount + ' err';
+          tdStatus.appendChild(sBadge);
+
+          const tdDur = document.createElement('td');
+          tdDur.className = 'mono';
+          tdDur.textContent = totalDurationMs + 'ms';
+
+          const tdCount = document.createElement('td');
+          tdCount.className = 'mono';
+          tdCount.textContent = hasRows ? String(totalRows) : '-';
+
+          const tdDetail = document.createElement('td');
+          const toggleBtn = document.createElement('button');
+          toggleBtn.type = 'button';
+          toggleBtn.className = 'btn-secondary btn-sm log-toggle-btn';
+          toggleBtn.setAttribute('aria-expanded', String(isInitiallyExpanded));
+          toggleBtn.textContent = isInitiallyExpanded ? '▾ Collapse' : '▸ Expand (' + count + ')';
+          tdDetail.appendChild(toggleBtn);
+
+          tr.append(tdIp, tdTime, tdProvider, tdOp, tdAcc, tdStatus, tdDur, tdCount, tdDetail);
+
+          const detailTr = document.createElement('tr');
+          detailTr.className = 'log-detail-row' + (isInitiallyExpanded ? '' : ' hidden');
+
+          const detailTd = document.createElement('td');
+          detailTd.colSpan = 9;
+
+          const stepsWrap = document.createElement('div');
+          stepsWrap.className = 'log-group-steps';
+
+          group.entries.forEach((entry, idx) => {
+            const card = document.createElement('div');
+            card.className = 'log-step-card';
+
+            const head = document.createElement('div');
+            head.className = 'log-step-head';
+
+            const title = document.createElement('div');
+            title.className = 'log-step-title';
+
+            const stepNum = document.createElement('span');
+            stepNum.className = 'log-step-index mono';
+            stepNum.textContent = '#' + (idx + 1);
+
+            const stepOp = document.createElement('span');
+            stepOp.className = 'mono';
+            stepOp.textContent = entry.operation;
+
+            const stepProv = document.createElement('span');
+            stepProv.className = 'badge badge-info';
+            stepProv.textContent = entry.provider;
+
+            const stepStatus = document.createElement('span');
+            stepStatus.className = 'badge ' + (entry.status === 'ok' ? 'badge-ok' : 'badge-off');
+            stepStatus.textContent = entry.status;
+
+            const stepMeta = document.createElement('span');
+            stepMeta.className = 'mono';
+            stepMeta.style.color = 'var(--muted)';
+            const metaParts = [
+              new Date(entry.timestamp).toLocaleTimeString(),
+              entry.durationMs + 'ms',
+            ];
+            if (entry.resultCount !== undefined) metaParts.push(entry.resultCount + ' rows');
+            if (entry.target) metaParts.push(entry.target);
+            stepMeta.textContent = metaParts.join(' · ');
+
+            title.append(stepNum, stepOp, stepProv, stepStatus, stepMeta);
+            head.appendChild(title);
+
+            const detailsText = formatLogDetails(entry);
+            if (detailsText !== '-') {
+              head.appendChild(buildCopyButton(detailsText));
+            }
+
+            const pre = document.createElement('pre');
+            pre.className = 'log-detail mono';
+            pre.textContent = detailsText !== '-' ? detailsText : 'No query or parameter details.';
+
+            card.append(head, pre);
+            stepsWrap.appendChild(card);
+          });
+
+          detailTd.appendChild(stepsWrap);
+          detailTr.appendChild(detailTd);
+
+          toggleBtn.addEventListener('click', () => {
+            const isExpanded = !detailTr.classList.toggle('hidden');
+            tr.classList.toggle('log-row-expanded', isExpanded);
+            toggleBtn.setAttribute('aria-expanded', String(isExpanded));
+            toggleBtn.textContent = isExpanded ? '▾ Collapse' : '▸ Expand (' + count + ')';
+            if (isExpanded) {
+              logsState.expandedGroupKeys.add(group.key);
+            } else {
+              logsState.expandedGroupKeys.delete(group.key);
+            }
+          });
+
+          tbody.append(tr, detailTr);
+        }
+      }
+
+      function renderLogs(logs, redisEnabled) {
+        logsState.items = logs || [];
+        logsState.redisEnabled = Boolean(redisEnabled);
+
+        el('logsDisabledNotice').classList.toggle('hidden', logsState.redisEnabled);
+        const tbody = el('logsBody');
+        tbody.innerHTML = '';
+
+        if (logsState.items.length === 0) {
+          const tr = document.createElement('tr');
+          const td = document.createElement('td');
+          td.colSpan = 9;
+          td.className = 'empty-cell';
+          td.textContent = logsState.redisEnabled
+            ? 'No query logs in the last 1 hour.'
+            : 'Redis logging is disabled.';
+          tr.appendChild(td);
+          tbody.appendChild(tr);
+          return;
+        }
+
+        if (logsState.mode === 'group') {
+          renderGroupedLogs(tbody, logsState.items);
+        } else {
+          renderNormalLogs(tbody, logsState.items);
+        }
+      }
+
+      async function loadLogs(silent) {
+        if (logsState.isLoading) return;
+        logsState.isLoading = true;
+        try {
+          const params = new URLSearchParams();
+          const provider = el('logFilterProvider').value;
+          const status = el('logFilterStatus').value;
+          const accountId = el('logFilterAccount').value.trim();
+          if (provider) params.set('provider', provider);
+          if (status) params.set('status', status);
+          if (accountId) params.set('accountId', accountId);
+          params.set('limit', '100');
+
+          const data = await apiFetch('/admin/api/logs?' + params.toString(), { method: 'GET' });
+          renderLogs(data.logs || [], Boolean(data.redisEnabled));
+        } catch (err) {
+          if (!silent) throw err;
+        } finally {
+          logsState.isLoading = false;
         }
       }
 
@@ -1560,9 +2431,9 @@
       });
 
       el('logoutBtn').addEventListener('click', async () => {
+        stopLogsAutoRefresh();
         await fetch('/admin/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => undefined);
-        secretBanner.classList.add('hidden');
-        showLogin('');
+        window.location.href = '/';
       });
 
       el('refreshBtn').addEventListener('click', async () => {
@@ -1581,6 +2452,46 @@
       el('tabApiKeys').addEventListener('click', () => switchTab('tabApiKeys'));
       el('tabOAuthClients').addEventListener('click', () => switchTab('tabOAuthClients'));
       el('tabDatabases').addEventListener('click', () => switchTab('tabDatabases'));
+      el('tabLogs').addEventListener('click', () => switchTab('tabLogs'));
+
+      el('logsModeNormalBtn').addEventListener('click', () => setLogsViewMode('normal'));
+      el('logsModeGroupBtn').addEventListener('click', () => setLogsViewMode('group'));
+      el('logGroupGapSec').addEventListener('change', () => {
+        const parsed = Number.parseInt(el('logGroupGapSec').value, 10);
+        logsState.gapSec = Number.isFinite(parsed) && parsed > 0 ? parsed : 20;
+        renderLogs(logsState.items, logsState.redisEnabled);
+      });
+      el('logsRefreshSelect').addEventListener('change', () => {
+        const isCustom = el('logsRefreshSelect').value === 'custom';
+        el('logsRefreshCustomSec').classList.toggle('hidden', !isCustom);
+        syncLogsAutoRefresh();
+      });
+      el('logsRefreshCustomSec').addEventListener('change', () => {
+        const clamped = getLogsRefreshIntervalSec();
+        if (clamped > 0) el('logsRefreshCustomSec').value = String(clamped);
+        syncLogsAutoRefresh();
+      });
+      el('logsRefreshBtn').addEventListener('click', () => {
+        loadLogs()
+          .then(() => {
+            syncLogsAutoRefresh();
+            showToast('Refreshed logs', 'ok');
+          })
+          .catch((err) => showToast(err.message, 'err'));
+      });
+      el('logFilterProvider').addEventListener('change', () => loadLogs().catch((err) => showToast(err.message, 'err')));
+      el('logFilterStatus').addEventListener('change', () => loadLogs().catch((err) => showToast(err.message, 'err')));
+      el('logFilterAccount').addEventListener('input', () => loadLogs().catch(() => undefined));
+      el('logsClearBtn').addEventListener('click', async () => {
+        if (!confirm('Clear all stored query logs in Redis?')) return;
+        try {
+          await apiFetch('/admin/api/logs', { method: 'DELETE' });
+          await loadLogs();
+          showToast('Cleared query logs', 'ok');
+        } catch (err) {
+          showToast(err.message, 'err');
+        }
+      });
 
       el('dbMssqlMode').addEventListener('change', syncMssqlModeUI);
       el('dbMongoMode').addEventListener('change', syncMongoModeUI);
@@ -1867,4 +2778,5 @@
     })();
   </script>
 </body>
+
 </html>

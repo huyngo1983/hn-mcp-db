@@ -1,9 +1,14 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { SqlValidationError, type SqlServerClient } from '../db/sql.js';
+import { readThroughCache, type RedisCoordinator } from '../redis.js';
 import { logMcpToolCall } from './context.js';
 
-export function registerMssqlTools(server: McpServer, sqlClient: SqlServerClient): void {
+export function registerMssqlTools(
+  server: McpServer,
+  sqlClient: SqlServerClient,
+  redis?: RedisCoordinator,
+): void {
   // Tool 1: mssql_list_tables
   server.registerTool(
     'mssql_list_tables',
@@ -29,7 +34,12 @@ export function registerMssqlTools(server: McpServer, sqlClient: SqlServerClient
     async ({ schema }) => {
       logMcpToolCall('mssql', 'list_tables', { schema });
       try {
-        const tables = await sqlClient.listTables(schema);
+        const tables = await readThroughCache(
+          redis,
+          'mssql',
+          `list_tables:${schema ?? '*'}`,
+          () => sqlClient.listTables(schema),
+        );
 
         return {
           content: [
@@ -99,7 +109,13 @@ export function registerMssqlTools(server: McpServer, sqlClient: SqlServerClient
       }
 
       try {
-        const columns = await sqlClient.describeTable(schema, table);
+        const columns = await readThroughCache(
+          redis,
+          'mssql',
+          `describe_table:${schema.toLowerCase()}.${table.toLowerCase()}`,
+          () => sqlClient.describeTable(schema, table),
+          (rows) => rows.length > 0,
+        );
 
         if (columns.length === 0) {
           return {

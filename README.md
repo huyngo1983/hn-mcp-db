@@ -35,14 +35,17 @@ data/
 ├── databases.example.json   # Tracked template for data/databases.json
 ├── databases.json           # Git-ignored runtime SQL Server & MongoDB configs
 ├── oauthApprovedPage.html   # External HTML template for /oauth/authorize
-└── adminPage.html           # External HTML template for /admin UI
+├── adminPage.html           # External HTML template for /admin UI
+├── landingPage.html         # External HTML template for GET /
+└── notFoundPage.html        # External HTML template for 404 Not Found
 
 src/
 ├── index.ts                 # Express entry point, CORS, /health, lifecycle & graceful shutdown
 ├── config.ts                # Env validation (Server, OAuth, AdminConfig)
-├── accounts.ts              # Zod-validated AccountStore (data/accounts.json) with atomic writes
+├── accounts.ts              # Zod-validated AccountStore (data/accounts.json) with atomic writes & reload
 ├── admin.ts                 # /admin Management UI & CRUD API routes
 ├── oauth.ts                 # Self-hosted OAuth 2.1 + PKCE (using data/oauthApprovedPage.html)
+├── redis.ts                 # Optional RedisCoordinator (Pub/Sub reload, DB heartbeats, OAuth codes, metadata cache)
 ├── db/
 │   ├── index.ts             # Zod-validated DatabaseManager (data/databases.json), hot-reload & connection testing
 │   ├── sql.ts               # SQL Server connection pool & read-only client
@@ -89,6 +92,11 @@ Key environment variables in `.env`:
 | `OAUTH_TOKEN_SECRET` | **Yes** | HMAC-SHA256 secret (minimum 32 characters) for signing OAuth tokens and Admin session cookies |
 | `ADMIN_UI_ENABLED` | No | Enable or disable `/admin` Management UI (default: `true`) |
 | `ADMIN_PASSWORD` | When `ADMIN_UI_ENABLED=true` | Password required to sign in to the `/admin` Management UI |
+| `MCP_ENABLED` | No | Set `false` on an admin-only container to disable `/mcp` and `/oauth/*` routes (default: `true`) |
+| `MCP_ALLOWED_PROVIDERS` | No | Comma-separated provider force-flag (`mssql`, `mongo`, `pg`, or `none`). Leave unset to use `data/databases.json` directly |
+| `REDIS_URL` | No | Optional Redis URL for multi-container Pub/Sub reload, live DB heartbeats, shared OAuth codes, and metadata cache |
+| `REDIS_PREFIX` | No | Redis key/channel prefix (default: `hn-mcp-db`) |
+| `REDIS_CACHE_TTL_SECONDS` | No | Metadata cache TTL in seconds (`0` disables cache, default: `60`) |
 
 ### Accounts File (`data/accounts.json`)
 
@@ -146,6 +154,7 @@ pm2 save
    docker compose logs -f
    ```
 3. Follow [`deploy-vps-guide.md`](./deploy-vps-guide.md) to configure the NPM Proxy Host (`http://hn-mcp-db:3100`), SSL, and the `location /mcp` `proxy_buffering off;` rule.
+4. For **4-container split mode** (`mcp-admin`, `mcp-mssql`, `mcp-mongo`, `mcp-pg`) synced with Redis, use [`docker-compose.multi.yml`](./docker-compose.multi.yml) (documented in [`deploy-vps-guide.md`](./deploy-vps-guide.md#8-multi-container-split-mode-4-containers--redis)).
 
 > If you use host-level Nginx + Certbot instead of NPM, see [`nginx.conf.example`](./nginx.conf.example) and map `127.0.0.1:3100:3100` in `docker-compose.yml`.
 

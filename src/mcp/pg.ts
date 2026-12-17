@@ -1,9 +1,14 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { PgValidationError, type PostgresClient } from '../db/pg.js';
+import { readThroughCache, type RedisCoordinator } from '../redis.js';
 import { logMcpToolCall } from './context.js';
 
-export function registerPgTools(server: McpServer, pgClient: PostgresClient): void {
+export function registerPgTools(
+  server: McpServer,
+  pgClient: PostgresClient,
+  redis?: RedisCoordinator,
+): void {
   // Tool 1: pg_list_tables
   server.registerTool(
     'pg_list_tables',
@@ -29,7 +34,12 @@ export function registerPgTools(server: McpServer, pgClient: PostgresClient): vo
     async ({ schema }) => {
       logMcpToolCall('pg', 'list_tables', { schema });
       try {
-        const tables = await pgClient.listTables(schema);
+        const tables = await readThroughCache(
+          redis,
+          'pg',
+          `list_tables:${schema ?? '*'}`,
+          () => pgClient.listTables(schema),
+        );
 
         return {
           content: [
@@ -99,7 +109,13 @@ export function registerPgTools(server: McpServer, pgClient: PostgresClient): vo
       }
 
       try {
-        const columns = await pgClient.describeTable(schema, table);
+        const columns = await readThroughCache(
+          redis,
+          'pg',
+          `describe_table:${schema.toLowerCase()}.${table.toLowerCase()}`,
+          () => pgClient.describeTable(schema, table),
+          (rows) => rows.length > 0,
+        );
 
         if (columns.length === 0) {
           return {
