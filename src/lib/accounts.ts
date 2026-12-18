@@ -7,6 +7,7 @@ import {
   timingSafeEqualString,
   verifyApprovalPasswordHash,
 } from './crypto.js';
+import { isValidIpOrCidr } from './ipFilter.js';
 import {
   formatZodIssues,
   maskSecret,
@@ -56,6 +57,33 @@ export class AccountNotFoundError extends Error {
   }
 }
 
+const allowedDatabasesSchema = z
+  .array(
+    z
+      .string()
+      .trim()
+      .min(1, 'Database ID cannot be empty')
+      .max(64, 'Database ID must be at most 64 characters')
+      .regex(/^[a-zA-Z0-9._-]+$/, 'Database ID may only contain letters, numbers, ".", "_", and "-"'),
+  )
+  .optional()
+  .default([])
+  .transform((items) => Array.from(new Set(items)));
+
+const allowedIpsSchema = z
+  .array(
+    z
+      .string()
+      .trim()
+      .min(1, 'IP rule cannot be empty')
+      .refine(isValidIpOrCidr, {
+        message: 'Each allowedIps entry must be a valid IPv4/IPv6 address or CIDR range',
+      }),
+  )
+  .optional()
+  .default([])
+  .transform((items) => Array.from(new Set(items)));
+
 export const ApiKeyAccountSchema = z.object({
   id: z
     .string()
@@ -83,6 +111,8 @@ export const ApiKeyAccountSchema = z.object({
     .nullable()
     .optional()
     .default(null),
+  allowedDatabases: allowedDatabasesSchema,
+  allowedIps: allowedIpsSchema,
 });
 
 const optionalClientSecretSchema = z.preprocess((val) => {
@@ -125,6 +155,8 @@ export const OAuthClientAccountSchema = z.object({
     .min(1, 'OAuth client scopes must contain at least one scope')
     .optional()
     .default(['mcp:read']),
+  allowedDatabases: allowedDatabasesSchema,
+  allowedIps: allowedIpsSchema,
 });
 
 export const AccountsDataSchema = z.object({
@@ -142,6 +174,8 @@ export interface MaskedApiKeyAccount {
   keyMasked: string;
   enabled: boolean;
   expiresAt: string | null;
+  allowedDatabases: string[];
+  allowedIps: string[];
 }
 
 export interface MaskedOAuthClientAccount {
@@ -152,6 +186,8 @@ export interface MaskedOAuthClientAccount {
   enabled: boolean;
   redirectUris: string[];
   scopes: string[];
+  allowedDatabases: string[];
+  allowedIps: string[];
 }
 
 export interface AccountsSummary {
@@ -171,6 +207,8 @@ export interface CreateApiKeyInput {
   key?: string;
   enabled?: boolean;
   expiresAt?: string | null;
+  allowedDatabases?: string[];
+  allowedIps?: string[];
 }
 
 export interface UpdateApiKeyPatch {
@@ -179,6 +217,8 @@ export interface UpdateApiKeyPatch {
   rotateKey?: boolean;
   enabled?: boolean;
   expiresAt?: string | null;
+  allowedDatabases?: string[];
+  allowedIps?: string[];
 }
 
 export interface CreateOAuthClientInput {
@@ -190,6 +230,8 @@ export interface CreateOAuthClientInput {
   enabled?: boolean;
   redirectUris?: string[];
   scopes?: string[];
+  allowedDatabases?: string[];
+  allowedIps?: string[];
 }
 
 export interface UpdateOAuthClientPatch {
@@ -200,6 +242,8 @@ export interface UpdateOAuthClientPatch {
   enabled?: boolean;
   redirectUris?: string[];
   scopes?: string[];
+  allowedDatabases?: string[];
+  allowedIps?: string[];
 }
 
 /**
@@ -363,6 +407,8 @@ export class AccountStore {
         keyMasked: maskSecret(item.key),
         enabled: item.enabled,
         expiresAt: item.expiresAt,
+        allowedDatabases: [...item.allowedDatabases],
+        allowedIps: [...item.allowedIps],
       })),
       oauthClients: this.data.oauthClients.map((client) => ({
         clientId: client.clientId,
@@ -372,6 +418,8 @@ export class AccountStore {
         enabled: client.enabled,
         redirectUris: [...client.redirectUris],
         scopes: [...client.scopes],
+        allowedDatabases: [...client.allowedDatabases],
+        allowedIps: [...client.allowedIps],
       })),
     };
   }
@@ -379,11 +427,17 @@ export class AccountStore {
   private enqueueWrite<T>(mutator: (draft: AccountsData) => { nextData: unknown; result: T }): Promise<T> {
     const task = this.writeChain.then(() => {
       const cloned: AccountsData = {
-        apiKeys: this.data.apiKeys.map((item) => ({ ...item })),
+        apiKeys: this.data.apiKeys.map((item) => ({
+          ...item,
+          allowedDatabases: [...item.allowedDatabases],
+          allowedIps: [...item.allowedIps],
+        })),
         oauthClients: this.data.oauthClients.map((item) => ({
           ...item,
           redirectUris: [...item.redirectUris],
           scopes: [...item.scopes],
+          allowedDatabases: [...item.allowedDatabases],
+          allowedIps: [...item.allowedIps],
         })),
       };
 
@@ -423,6 +477,8 @@ export class AccountStore {
         key,
         enabled: input.enabled ?? true,
         expiresAt: input.expiresAt ?? null,
+        allowedDatabases: input.allowedDatabases ?? [],
+        allowedIps: input.allowedIps ?? [],
       });
       if (!candidate.success) {
         throw new AccountValidationError(formatZodIssues(candidate.error.issues));
@@ -461,6 +517,9 @@ export class AccountStore {
         key: nextKey,
         enabled: patch.enabled !== undefined ? patch.enabled : existing.enabled,
         expiresAt: patch.expiresAt !== undefined ? patch.expiresAt : existing.expiresAt,
+        allowedDatabases:
+          patch.allowedDatabases !== undefined ? patch.allowedDatabases : existing.allowedDatabases,
+        allowedIps: patch.allowedIps !== undefined ? patch.allowedIps : existing.allowedIps,
       });
       if (!candidate.success) {
         throw new AccountValidationError(formatZodIssues(candidate.error.issues));
@@ -476,6 +535,8 @@ export class AccountStore {
             keyMasked: maskSecret(candidate.data.key),
             enabled: candidate.data.enabled,
             expiresAt: candidate.data.expiresAt,
+            allowedDatabases: [...candidate.data.allowedDatabases],
+            allowedIps: [...candidate.data.allowedIps],
           },
           ...(rotatedKey ? { rotatedKey } : {}),
         },
@@ -524,6 +585,8 @@ export class AccountStore {
         enabled: input.enabled ?? true,
         redirectUris: input.redirectUris ?? [],
         scopes: input.scopes && input.scopes.length > 0 ? input.scopes : ['mcp:read'],
+        allowedDatabases: input.allowedDatabases ?? [],
+        allowedIps: input.allowedIps ?? [],
       });
       if (!candidate.success) {
         throw new AccountValidationError(formatZodIssues(candidate.error.issues));
@@ -584,6 +647,9 @@ export class AccountStore {
               ? patch.scopes
               : ['mcp:read']
             : existing.scopes,
+        allowedDatabases:
+          patch.allowedDatabases !== undefined ? patch.allowedDatabases : existing.allowedDatabases,
+        allowedIps: patch.allowedIps !== undefined ? patch.allowedIps : existing.allowedIps,
       });
       if (!candidate.success) {
         throw new AccountValidationError(formatZodIssues(candidate.error.issues));
@@ -601,6 +667,8 @@ export class AccountStore {
             enabled: candidate.data.enabled,
             redirectUris: [...candidate.data.redirectUris],
             scopes: [...candidate.data.scopes],
+            allowedDatabases: [...candidate.data.allowedDatabases],
+            allowedIps: [...candidate.data.allowedIps],
           },
           ...(generatedSecret ? { generatedSecret } : {}),
         },

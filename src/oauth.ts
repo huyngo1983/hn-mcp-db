@@ -13,10 +13,12 @@ import {
   timingSafeEqualString,
   verifyHs256Jwt,
 } from './lib/crypto.js';
+import { isIpAllowed } from './lib/ipFilter.js';
 import type { RedisCoordinator } from './lib/redis.js';
 import {
   asString,
   escapeHtml,
+  getClientIp,
   loadTextFileOrThrow,
   replaceTemplateToken,
   setNoStoreHeaders,
@@ -482,6 +484,13 @@ export function registerOAuthRoutes(
         return;
       }
 
+      const clientIp = getClientIp(req);
+      if (!isIpAllowed(clientIp, client.allowedIps)) {
+        console.warn(`[OAuth] IP blocked on /oauth/token for "${client.clientId}" from ${clientIp}`);
+        sendOAuthError(res, 403, 'ip_not_allowed', 'Client IP is not permitted for this OAuth client.');
+        return;
+      }
+
       if (clientId && !timingSafeEqualString(clientId, record.clientId)) {
         sendOAuthError(res, 400, 'invalid_grant', 'client_id does not match authorization request.');
         return;
@@ -525,6 +534,13 @@ export function registerOAuthRoutes(
       const client = accountStore.findOAuthClient(payload.client_id);
       if (!client) {
         sendOAuthError(res, 401, 'invalid_client', 'Client is unknown or disabled.');
+        return;
+      }
+
+      const clientIp = getClientIp(req);
+      if (!isIpAllowed(clientIp, client.allowedIps)) {
+        console.warn(`[OAuth] IP blocked on /oauth/token for "${client.clientId}" from ${clientIp}`);
+        sendOAuthError(res, 403, 'ip_not_allowed', 'Client IP is not permitted for this OAuth client.');
         return;
       }
 

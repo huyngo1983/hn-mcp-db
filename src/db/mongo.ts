@@ -238,6 +238,7 @@ function formatMongoTarget(uri: string, explicitDb?: string): string {
 }
 
 export class MongoDbClient {
+  readonly databaseId: string;
   private readonly client: MongoClient;
   private readonly databaseName?: string;
   private readonly allowedCollections: Set<string>;
@@ -246,6 +247,7 @@ export class MongoDbClient {
   private isConnected = false;
 
   constructor(mongoConfig: MongoConfig) {
+    this.databaseId = mongoConfig.databaseId ?? 'mongo-default';
     this.databaseName = mongoConfig.database;
     this.allowedCollections = mongoConfig.allowedCollections;
     this.targetDescription = formatMongoTarget(mongoConfig.uri, mongoConfig.database);
@@ -318,6 +320,7 @@ export class MongoDbClient {
     return executeWithQueryLog(
       {
         provider: 'mongo',
+        databaseId: this.databaseId,
         target: this.targetDescription,
         operation: 'listCollections',
         getResultCount: (rows) => rows.length,
@@ -341,6 +344,7 @@ export class MongoDbClient {
     return executeWithQueryLog(
       {
         provider: 'mongo',
+        databaseId: this.databaseId,
         target: this.targetDescription,
         operation: 'listIndexes',
         collection,
@@ -361,6 +365,7 @@ export class MongoDbClient {
     return executeWithQueryLog(
       {
         provider: 'mongo',
+        databaseId: this.databaseId,
         target: this.targetDescription,
         operation: 'describeCollection',
         collection,
@@ -412,6 +417,7 @@ export class MongoDbClient {
     return executeWithQueryLog(
       {
         provider: 'mongo',
+        databaseId: this.databaseId,
         target: this.targetDescription,
         operation: 'find',
         collection: input.collection,
@@ -459,6 +465,7 @@ export class MongoDbClient {
     return executeWithQueryLog(
       {
         provider: 'mongo',
+        databaseId: this.databaseId,
         target: this.targetDescription,
         operation: 'aggregate',
         collection: input.collection,
@@ -495,6 +502,7 @@ export class MongoDbClient {
     return executeWithQueryLog(
       {
         provider: 'mongo',
+        databaseId: this.databaseId,
         target: this.targetDescription,
         operation: 'countDocuments',
         collection: input.collection,
@@ -527,6 +535,7 @@ export class MongoDbClient {
     return executeWithQueryLog(
       {
         provider: 'mongo',
+        databaseId: this.databaseId,
         target: this.targetDescription,
         operation: 'distinct',
         collection: input.collection,

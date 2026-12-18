@@ -171,12 +171,14 @@ function parseSqlConnectionString(connectionString: string): sql.config {
 }
 
 export class SqlServerClient {
+  readonly databaseId: string;
   private readonly pool: sql.ConnectionPool;
   private readonly allowedTables: Set<string>;
   private readonly targetDescription: string;
   private connectPromise: Promise<sql.ConnectionPool> | null = null;
 
-  constructor(dbConfig: DbConfig, allowedTables: Set<string>) {
+  constructor(dbConfig: DbConfig, allowedTables: Set<string>, databaseId = 'mssql-default') {
+    this.databaseId = databaseId;
     this.allowedTables = allowedTables;
 
     let poolConfig: sql.config | string;
@@ -202,7 +204,7 @@ export class SqlServerClient {
 
     this.pool = new sql.ConnectionPool(poolConfig);
     this.pool.on('error', (err) => {
-      console.error('[SQL Pool Error]', err);
+      console.error(`[SQL Pool Error][${this.databaseId}]`, err);
     });
   }
 
@@ -249,6 +251,7 @@ export class SqlServerClient {
     return executeWithQueryLog(
       {
         provider: 'mssql',
+        databaseId: this.databaseId,
         target: this.targetDescription,
         operation: 'listTables',
         query,
@@ -305,6 +308,7 @@ export class SqlServerClient {
     return executeWithQueryLog(
       {
         provider: 'mssql',
+        databaseId: this.databaseId,
         target: this.targetDescription,
         operation: 'describeTable',
         query,
@@ -329,6 +333,7 @@ export class SqlServerClient {
     return executeWithQueryLog(
       {
         provider: 'mssql',
+        databaseId: this.databaseId,
         target: this.targetDescription,
         operation: 'runSelectQuery',
         query: validatedQuery,

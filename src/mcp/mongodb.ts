@@ -6,7 +6,11 @@ import {
   type MongoDbClient,
 } from '../db/mongo.js';
 import { readThroughCache, type RedisCoordinator } from '../lib/redis.js';
-import { logMcpToolCall } from './context.js';
+import {
+  databaseIdInputSchema,
+  logMcpToolCall,
+  resolveProviderClient,
+} from './context.js';
 
 const READ_ONLY_ANNOTATIONS = {
   readOnlyHint: true,
@@ -23,7 +27,10 @@ const collectionNameSchema = z
 
 const jsonObjectSchema = z.record(z.string(), z.unknown());
 
-function formatMongoError(action: string, error: unknown): { isError: true; content: [{ type: 'text'; text: string }] } {
+function formatMongoError(
+  action: string,
+  error: unknown,
+): { isError: true; content: [{ type: 'text'; text: string }] } {
   const message = error instanceof Error ? error.message : String(error);
   const prefix = error instanceof MongoValidationError ? 'Query rejected' : `Failed to ${action}`;
   return {
@@ -34,7 +41,7 @@ function formatMongoError(action: string, error: unknown): { isError: true; cont
 
 export function registerMongodbTools(
   server: McpServer,
-  mongoClient: MongoDbClient,
+  mongoClients: Map<string, MongoDbClient>,
   redis?: RedisCoordinator,
 ): void {
   // Tool 1: mongo_list_collections
@@ -43,17 +50,24 @@ export function registerMongodbTools(
     {
       title: 'List MongoDB Collections',
       description: 'List available collections and views in the configured MongoDB database.',
-      inputSchema: {},
+      inputSchema: {
+        databaseId: databaseIdInputSchema,
+      },
       annotations: READ_ONLY_ANNOTATIONS,
     },
-    async () => {
-      logMcpToolCall('mongodb', 'list_collections');
+    async ({ databaseId }) => {
+      const resolved = resolveProviderClient('mongo', mongoClients, databaseId);
+      if ('error' in resolved) {
+        return { isError: true, content: [{ type: 'text', text: resolved.error }] };
+      }
+
+      logMcpToolCall('mongodb', 'list_collections', { databaseId: resolved.databaseId });
       try {
         const collections = await readThroughCache(
           redis,
-          'mongo',
+          resolved.databaseId,
           'list_collections',
-          () => mongoClient.listCollections(),
+          () => resolved.client.listCollections(),
         );
         return {
           content: [
@@ -61,6 +75,7 @@ export function registerMongodbTools(
               type: 'text',
               text: JSON.stringify(
                 {
+                  databaseId: resolved.databaseId,
                   count: collections.length,
                   collections,
                 },
@@ -84,6 +99,7 @@ export function registerMongodbTools(
       description:
         'Infer field names, data types, and presence frequency by sampling documents from a MongoDB collection, along with estimated document count and indexes.',
       inputSchema: {
+        databaseId: databaseIdInputSchema,
         collection: collectionNameSchema,
         sampleSize: z
           .number()
@@ -95,20 +111,29 @@ export function registerMongodbTools(
       },
       annotations: READ_ONLY_ANNOTATIONS,
     },
-    async ({ collection, sampleSize }) => {
-      logMcpToolCall('mongodb', 'describe_collection', { collection, sampleSize });
+    async ({ databaseId, collection, sampleSize }) => {
+      const resolved = resolveProviderClient('mongo', mongoClients, databaseId);
+      if ('error' in resolved) {
+        return { isError: true, content: [{ type: 'text', text: resolved.error }] };
+      }
+
+      logMcpToolCall('mongodb', 'describe_collection', {
+        databaseId: resolved.databaseId,
+        collection,
+        sampleSize,
+      });
       try {
         const description = await readThroughCache(
           redis,
-          'mongo',
+          resolved.databaseId,
           `describe_collection:${collection}:${sampleSize}`,
-          () => mongoClient.describeCollection(collection, sampleSize),
+          () => resolved.client.describeCollection(collection, sampleSize),
         );
         return {
           content: [
             {
               type: 'text',
-              text: JSON.stringify(description, null, 2),
+              text: JSON.stringify({ databaseId: resolved.databaseId, ...description }, null, 2),
             },
           ],
         };
@@ -126,6 +151,7 @@ export function registerMongodbTools(
       description:
         'Execute a read-only find() query on a MongoDB collection with optional filter, projection, sort, skip, and limit (capped at 100 documents). Server-side JS operators ($where, $function, $accumulator) are blocked.',
       inputSchema: {
+        databaseId: databaseIdInputSchema,
         collection: collectionNameSchema,
         filter: jsonObjectSchema
           .optional()
@@ -153,10 +179,23 @@ export function registerMongodbTools(
       },
       annotations: READ_ONLY_ANNOTATIONS,
     },
-    async ({ collection, filter, projection, sort, limit, skip }) => {
-      logMcpToolCall('mongodb', 'find', { collection, filter, projection, sort, limit, skip });
+    async ({ databaseId, collection, filter, projection, sort, limit, skip }) => {
+      const resolved = resolveProviderClient('mongo', mongoClients, databaseId);
+      if ('error' in resolved) {
+        return { isError: true, content: [{ type: 'text', text: resolved.error }] };
+      }
+
+      logMcpToolCall('mongodb', 'find', {
+        databaseId: resolved.databaseId,
+        collection,
+        filter,
+        projection,
+        sort,
+        limit,
+        skip,
+      });
       try {
-        const result = await mongoClient.findDocuments({
+        const result = await resolved.client.findDocuments({
           collection,
           filter,
           projection,
@@ -168,7 +207,7 @@ export function registerMongodbTools(
           content: [
             {
               type: 'text',
-              text: JSON.stringify(result, null, 2),
+              text: JSON.stringify({ databaseId: resolved.databaseId, ...result }, null, 2),
             },
           ],
         };
@@ -186,24 +225,36 @@ export function registerMongodbTools(
       description:
         'Execute a read-only MongoDB aggregation pipeline. Write stages ($out, $merge) and JS operators ($where, $function, $accumulator) are blocked. Results are automatically capped at 100 documents.',
       inputSchema: {
+        databaseId: databaseIdInputSchema,
         collection: collectionNameSchema,
         pipeline: z
           .array(jsonObjectSchema)
           .min(1)
           .max(50)
-          .describe('Array of MongoDB aggregation pipeline stages (e.g. [{"$match": {...}}, {"$group": {...}}]).'),
+          .describe(
+            'Array of MongoDB aggregation pipeline stages (e.g. [{"$match": {...}}, {"$group": {...}}]).',
+          ),
       },
       annotations: READ_ONLY_ANNOTATIONS,
     },
-    async ({ collection, pipeline }) => {
-      logMcpToolCall('mongodb', 'aggregate', { collection, pipeline });
+    async ({ databaseId, collection, pipeline }) => {
+      const resolved = resolveProviderClient('mongo', mongoClients, databaseId);
+      if ('error' in resolved) {
+        return { isError: true, content: [{ type: 'text', text: resolved.error }] };
+      }
+
+      logMcpToolCall('mongodb', 'aggregate', {
+        databaseId: resolved.databaseId,
+        collection,
+        pipeline,
+      });
       try {
-        const result = await mongoClient.aggregate({ collection, pipeline });
+        const result = await resolved.client.aggregate({ collection, pipeline });
         return {
           content: [
             {
               type: 'text',
-              text: JSON.stringify(result, null, 2),
+              text: JSON.stringify({ databaseId: resolved.databaseId, ...result }, null, 2),
             },
           ],
         };
@@ -220,6 +271,7 @@ export function registerMongodbTools(
       title: 'Count MongoDB Documents',
       description: 'Count documents in a MongoDB collection matching an optional filter.',
       inputSchema: {
+        databaseId: databaseIdInputSchema,
         collection: collectionNameSchema,
         filter: jsonObjectSchema
           .optional()
@@ -227,15 +279,24 @@ export function registerMongodbTools(
       },
       annotations: READ_ONLY_ANNOTATIONS,
     },
-    async ({ collection, filter }) => {
-      logMcpToolCall('mongodb', 'count_documents', { collection, filter });
+    async ({ databaseId, collection, filter }) => {
+      const resolved = resolveProviderClient('mongo', mongoClients, databaseId);
+      if ('error' in resolved) {
+        return { isError: true, content: [{ type: 'text', text: resolved.error }] };
+      }
+
+      logMcpToolCall('mongodb', 'count_documents', {
+        databaseId: resolved.databaseId,
+        collection,
+        filter,
+      });
       try {
-        const result = await mongoClient.countDocuments({ collection, filter });
+        const result = await resolved.client.countDocuments({ collection, filter });
         return {
           content: [
             {
               type: 'text',
-              text: JSON.stringify(result, null, 2),
+              text: JSON.stringify({ databaseId: resolved.databaseId, ...result }, null, 2),
             },
           ],
         };
@@ -253,6 +314,7 @@ export function registerMongodbTools(
       description:
         'Return distinct values for a specified field in a MongoDB collection with an optional filter (capped at 100 values).',
       inputSchema: {
+        databaseId: databaseIdInputSchema,
         collection: collectionNameSchema,
         field: z
           .string()
@@ -266,15 +328,25 @@ export function registerMongodbTools(
       },
       annotations: READ_ONLY_ANNOTATIONS,
     },
-    async ({ collection, field, filter }) => {
-      logMcpToolCall('mongodb', 'distinct', { collection, field, filter });
+    async ({ databaseId, collection, field, filter }) => {
+      const resolved = resolveProviderClient('mongo', mongoClients, databaseId);
+      if ('error' in resolved) {
+        return { isError: true, content: [{ type: 'text', text: resolved.error }] };
+      }
+
+      logMcpToolCall('mongodb', 'distinct', {
+        databaseId: resolved.databaseId,
+        collection,
+        field,
+        filter,
+      });
       try {
-        const result = await mongoClient.distinct({ collection, field, filter });
+        const result = await resolved.client.distinct({ collection, field, filter });
         return {
           content: [
             {
               type: 'text',
-              text: JSON.stringify(result, null, 2),
+              text: JSON.stringify({ databaseId: resolved.databaseId, ...result }, null, 2),
             },
           ],
         };
@@ -291,18 +363,27 @@ export function registerMongodbTools(
       title: 'List MongoDB Collection Indexes',
       description: 'List all indexes (key spec, unique, sparse, TTL, etc.) on a MongoDB collection.',
       inputSchema: {
+        databaseId: databaseIdInputSchema,
         collection: collectionNameSchema,
       },
       annotations: READ_ONLY_ANNOTATIONS,
     },
-    async ({ collection }) => {
-      logMcpToolCall('mongodb', 'list_indexes', { collection });
+    async ({ databaseId, collection }) => {
+      const resolved = resolveProviderClient('mongo', mongoClients, databaseId);
+      if ('error' in resolved) {
+        return { isError: true, content: [{ type: 'text', text: resolved.error }] };
+      }
+
+      logMcpToolCall('mongodb', 'list_indexes', {
+        databaseId: resolved.databaseId,
+        collection,
+      });
       try {
         const indexes = await readThroughCache(
           redis,
-          'mongo',
+          resolved.databaseId,
           `list_indexes:${collection}`,
-          () => mongoClient.listIndexes(collection),
+          () => resolved.client.listIndexes(collection),
         );
         return {
           content: [
@@ -310,6 +391,7 @@ export function registerMongodbTools(
               type: 'text',
               text: JSON.stringify(
                 {
+                  databaseId: resolved.databaseId,
                   collection,
                   count: indexes.length,
                   indexes,

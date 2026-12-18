@@ -1,6 +1,6 @@
 # Version 2 Implementation Plan: Multiple Databases per Provider & Extended Account Permissions
 
-> **Status:** Planned (Target: start after Version 1 is deployed and verified on VPS)
+> **Status:** Implemented (Verified via `typecheck`, `build`, Admin UI JS/CSP checks, and automated integration tests)
 > **Scope:**
 > 1. Support **multiple named database connections per provider** (`mssql`, `mongo`, `pg`) with a new `list_databases` MCP tool and per-database routing/isolation.
 > 2. Extend **account-level access control** (`allowedDatabases`, `allowedIps`) for both API Keys and OAuth Clients.
@@ -187,7 +187,7 @@ A database connection is usable on an incoming MCP request **only if all 3 layer
 
 ---
 
-## 4. IP Allowlist Design (`src/net/ipFilter.ts`)
+## 4. IP Allowlist Design (`src/lib/ipFilter.ts`)
 
 Use Node.js built-in **`node:net` (`net.isIP`, `net.BlockList`)** — zero external dependencies:
 
@@ -195,7 +195,7 @@ Use Node.js built-in **`node:net` (`net.isIP`, `net.BlockList`)** — zero exter
   - Strip IPv4-mapped IPv6 prefix (`::ffff:127.0.0.1` → `127.0.0.1`) so rules like `127.0.0.1` or `10.0.0.0/8` match seamlessly on dual-stack Docker/Linux sockets.
   - Normalize IPv6 loopback `::1` cleanly.
 - **Validation helper (`isValidIpOrCidr(rule: string): boolean`)**:
-  - Used by Zod validation in `src/accounts.ts` so invalid entries (e.g. `999.1.1.1` or `10.0.0.1/40`) are rejected with HTTP `400` in Admin API and on startup.
+  - Used by Zod validation in `src/lib/accounts.ts` so invalid entries (e.g. `999.1.1.1` or `10.0.0.1/40`) are rejected with HTTP `400` in Admin API and on startup.
 - **Matcher (`isIpAllowed(clientIp: string, allowedIps: string[]): boolean`)**:
   - If `allowedIps.length === 0`, return `true`.
   - Build a `net.BlockList` (can be cached per rule set or evaluated directly — very fast for small allowlists) with `addAddress` / `addSubnet` and check normalized `clientIp`.
@@ -249,7 +249,7 @@ Registered whenever at least 1 database is available to the caller:
 ### 5.3 Updating Provider Tools (`mssql_*`, `mongo_*`, `pg_*`)
 Add an optional `databaseId` input parameter to every tool:
 - `mssql_list_tables`, `mssql_describe_table`, `mssql_run_select_query`
-- `mongo_list_collections`, `mongo_describe_collection`, `mongo_list_indexes`, `mongo_find_documents`, `mongo_aggregate`
+- `mongo_list_collections`, `mongo_describe_collection`, `mongo_find`, `mongo_aggregate`, `mongo_count_documents`, `mongo_distinct`, `mongo_list_indexes`
 - `pg_list_tables`, `pg_describe_table`, `pg_run_select_query`
 
 **Resolution helper (`resolveProviderClient(clientsMap, databaseId)`):**
@@ -266,7 +266,7 @@ Add an optional `databaseId` input parameter to every tool:
 
 ## 6. Redis, Query Logging & Multi-Container Sync
 
-### 6.1 `src/redis.ts` Updates
+### 6.1 `src/lib/redis.ts` Updates
 - **Reload events (`ReloadEvent`)**:
   ```ts
   export interface ReloadEvent {
@@ -353,13 +353,13 @@ public/admin/
 ## 8. Suggested Implementation Phases (When Ready)
 
 1. **Phase 2.1 — Core IP Filter & Account Permissions**:
-   - Add `src/net/ipFilter.ts`, extend `src/accounts.ts` (`allowedDatabases`, `allowedIps`), enforce IP allowlist in `src/mcp/index.ts` (and OAuth per decision below), update `src/mcp/context.ts`.
+   - Add `src/lib/ipFilter.ts`, extend `src/lib/accounts.ts` (`allowedDatabases`, `allowedIps`), enforce IP allowlist in `src/mcp/index.ts` and `src/oauth.ts` (`/oauth/token`), update `src/mcp/context.ts`.
 2. **Phase 2.2 — Multi-DB Manager & Auto-Migration**:
-   - Refactor `src/db/index.ts` to `version: 2` connections map + v1→v2 auto-migration + `MCP_ALLOWED_DATABASES` in `src/config.ts`.
+   - Refactor `src/db/index.ts` to `version: 2` connections map + v1→v2 auto-migration + `MCP_ALLOWED_DATABASES` in `src/lib/config.ts`.
    - Pass `databaseId` into `SqlServerClient`, `MongoDbClient`, `PostgresClient`, and `src/db/logger.ts`.
 3. **Phase 2.3 — MCP Tools (`list_databases` + `databaseId`) & Redis Sync**:
    - Add `list_databases` and `databaseId` routing in `src/mcp/index.ts`, `mssql.ts`, `mongodb.ts`, `pg.ts`.
-   - Update `src/redis.ts` and `src/index.ts` for per-database status, cache keys, reload events, and log filtering.
+   - Update `src/lib/redis.ts` and `src/index.ts` for per-database status, cache keys, reload events, and log filtering.
 4. **Phase 2.4 — Admin API & Modular Admin UI (`public/admin/`)**:
    - Upgrade `src/admin.ts` to Database CRUD + extended Account fields + `databaseId` log filter + serve `public/admin/` assets with tightened CSP.
    - Refactor `data/adminPage.html` into `public/admin/` (`index.html`, `styles.css`, `js/{state,api,accounts,databases,logs,main}.js`) and implement Databases CRUD modal, Account permissions inputs/badges, and Logs `databaseId` column/filter.
@@ -370,14 +370,12 @@ public/admin/
 
 ---
 
-## 9. Open Decisions to Confirm Before Starting Version 2
+## 9. Finalized Design Decisions
 
 1. **`allowedIps` on OAuth flows**:
-   - Should `allowedIps` apply **only to `/mcp` (and `/oauth/token`)**, or also to **`/oauth/authorize`**?
-   - *Context:* If a user connects from a cloud chat app (ChatGPT/Gemini/Claude web), `/oauth/authorize` is visited by the **user's browser IP**, whereas `/mcp` is called by the **chat provider's cloud server IP**. Checking `allowedIps` on `/mcp` works cleanly for fixed-IP API keys and self-hosted agents; if applied to `/oauth/authorize`, users must also whitelist their browser IP.
+   - **Decision**: Enforce `allowedIps` on **`POST /mcp`** and **`POST /oauth/token`** (both `authorization_code` and `refresh_token` grants), **not** on `/oauth/authorize`.
+   - *Rationale:* In cloud chat apps (ChatGPT/Gemini/Claude web), `/oauth/authorize` is visited by the human user's browser IP, whereas `/oauth/token` and `/mcp` are called from the client/agent's egress IPs.
 2. **Deleting a database referenced by accounts**:
-   - When deleting a database ID in Admin UI that is listed in some account's `allowedDatabases`, should we:
-     - **(Recommended)** Warn in the delete confirmation dialog and allow delete (leaving a visible "missing DB" tag on affected accounts until edited), **or**
-     - Block deletion until removed from all accounts?
+   - **Decision**: Warn in the Admin UI delete confirmation dialog (listing affected accounts) and allow deletion, rendering a visible amber `"missing"` warning badge on affected accounts until edited.
 3. **Default connection IDs on v1 → v2 auto-migration**:
-   - Are `mssql-default`, `mongo-default`, and `pg-default` good default IDs for auto-migrating existing v1 `data/databases.json` entries (editable later by recreating or via a rename option)?
+   - **Decision**: Use deterministic IDs `mssql-default`, `mongo-default`, and `pg-default` when migrating v1 `data/databases.json` entries (backing up the original file to `data/databases.v1.backup.json`).

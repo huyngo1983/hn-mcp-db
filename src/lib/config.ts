@@ -15,6 +15,7 @@ export interface AppConfig {
   corsAllowedOrigins: Set<string>;
   mcpEnabled: boolean;
   allowedProviders: Set<McpProvider> | null;
+  allowedDatabases: Set<string> | null;
   oauth: OAuthConfig;
   admin: AdminConfig;
   redis?: RedisConfig;
@@ -127,6 +128,42 @@ function parseAllowedProviders(raw: string | undefined): Set<McpProvider> | null
   return allowed;
 }
 
+function parseAllowedDatabases(raw: string | undefined): Set<string> | null {
+  if (!raw || !raw.trim()) {
+    return null;
+  }
+
+  const entries = raw
+    .split(',')
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
+
+  if (entries.length === 0) {
+    return null;
+  }
+
+  if (entries.some((item) => item.toLowerCase() === 'none')) {
+    if (entries.length > 1) {
+      throw new Error(
+        `Invalid MCP_ALLOWED_DATABASES: "none" cannot be combined with other database IDs ("${raw}").`,
+      );
+    }
+    return new Set<string>();
+  }
+
+  const allowed = new Set<string>();
+  for (const entry of entries) {
+    if (entry.length > 64 || !/^[a-zA-Z0-9._-]+$/.test(entry)) {
+      throw new Error(
+        `Invalid MCP_ALLOWED_DATABASES entry: "${entry}". Database IDs must be 1-64 chars matching [a-zA-Z0-9._-].`,
+      );
+    }
+    allowed.add(entry);
+  }
+
+  return allowed;
+}
+
 export function loadConfig(): AppConfig {
   const rawPublicUrl = requireEnv('PUBLIC_URL').replace(/\/+$/, '');
   try {
@@ -145,6 +182,7 @@ export function loadConfig(): AppConfig {
 
   const mcpEnabled = parseBoolean(process.env.MCP_ENABLED, true);
   const allowedProviders = parseAllowedProviders(process.env.MCP_ALLOWED_PROVIDERS);
+  const allowedDatabases = parseAllowedDatabases(process.env.MCP_ALLOWED_DATABASES);
   const adminEnabled = parseBoolean(process.env.ADMIN_UI_ENABLED, true);
   const adminPassword = adminEnabled ? requireEnv('ADMIN_PASSWORD') : undefined;
 
@@ -168,6 +206,7 @@ export function loadConfig(): AppConfig {
     corsAllowedOrigins,
     mcpEnabled,
     allowedProviders,
+    allowedDatabases,
     oauth: {
       publicUrl: rawPublicUrl,
       tokenSecret,

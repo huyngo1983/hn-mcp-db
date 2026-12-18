@@ -12,12 +12,15 @@ export interface RedisConfig {
 
 export interface ReloadEvent {
   scope: 'accounts' | 'databases';
+  databaseId?: string;
   provider?: McpProvider;
   senderId: string;
   timestamp: string;
 }
 
 export interface RemoteDbStatus {
+  databaseId: string;
+  provider: McpProvider;
   enabled: boolean;
   connected: boolean;
   target: string | null;
@@ -37,6 +40,7 @@ export interface QueryLogEntry {
   id: string;
   timestamp: string;
   provider: McpProvider;
+  databaseId?: string;
   target: string;
   operation: string;
   status: 'ok' | 'error';
@@ -44,6 +48,7 @@ export interface QueryLogEntry {
   accountId?: string;
   accountName?: string;
   ip?: string;
+  userAgent?: string;
   collection?: string;
   query?: string;
   params?: Record<string, unknown>;
@@ -101,6 +106,7 @@ const DB_STATUS_TTL_SECONDS = 30;
 function sanitizeLogEntry(entry: QueryLogEntry): QueryLogEntry {
   return {
     ...entry,
+    ...(entry.userAgent !== undefined ? { userAgent: truncateString(entry.userAgent, 200) } : {}),
     ...(entry.query !== undefined ? { query: truncateString(entry.query, 2000) } : {}),
     ...(entry.error !== undefined ? { error: truncateString(entry.error, 1000) } : {}),
   };
@@ -149,10 +155,12 @@ export class RedisCoordinator {
 
   async publishReload(event: {
     scope: 'accounts' | 'databases';
+    databaseId?: string;
     provider?: McpProvider;
   }): Promise<void> {
     const payload: ReloadEvent = {
       scope: event.scope,
+      ...(event.databaseId ? { databaseId: event.databaseId } : {}),
       ...(event.provider ? { provider: event.provider } : {}),
       senderId: this.instanceId,
       timestamp: new Date().toISOString(),
@@ -197,15 +205,17 @@ export class RedisCoordinator {
     await this.subClient.subscribe(this.reloadChannel);
   }
 
-  private dbStatusKey(provider: McpProvider): string {
-    return `${this.prefix}:status:${provider}`;
+  private dbStatusKey(databaseId: string): string {
+    return `${this.prefix}:status:db:${databaseId}`;
   }
 
   async publishDbStatus(
-    provider: McpProvider,
-    status: { enabled: boolean; connected: boolean; target: string | null },
+    databaseId: string,
+    status: { provider: McpProvider; enabled: boolean; connected: boolean; target: string | null },
   ): Promise<void> {
     const payload: RemoteDbStatus = {
+      databaseId,
+      provider: status.provider,
       enabled: status.enabled,
       connected: status.connected,
       target: status.target,
@@ -213,28 +223,28 @@ export class RedisCoordinator {
     };
     try {
       await this.cmdClient.set(
-        this.dbStatusKey(provider),
+        this.dbStatusKey(databaseId),
         JSON.stringify(payload),
         'EX',
         DB_STATUS_TTL_SECONDS,
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      console.error(`[Redis] Failed to publish DB status for ${provider}:`, msg);
+      console.error(`[Redis] Failed to publish DB status for ${databaseId}:`, msg);
     }
   }
 
-  async clearDbStatus(provider: McpProvider): Promise<void> {
+  async clearDbStatus(databaseId: string): Promise<void> {
     try {
-      await this.cmdClient.del(this.dbStatusKey(provider));
+      await this.cmdClient.del(this.dbStatusKey(databaseId));
     } catch {
       // Ignore cleanup errors during shutdown
     }
   }
 
-  async getDbStatus(provider: McpProvider): Promise<RemoteDbStatus | null> {
+  async getDbStatus(databaseId: string): Promise<RemoteDbStatus | null> {
     try {
-      const raw = await this.cmdClient.get(this.dbStatusKey(provider));
+      const raw = await this.cmdClient.get(this.dbStatusKey(databaseId));
       if (!raw) {
         return null;
       }
@@ -242,11 +252,14 @@ export class RedisCoordinator {
       if (
         typeof parsed.enabled !== 'boolean' ||
         typeof parsed.connected !== 'boolean' ||
-        typeof parsed.updatedAt !== 'string'
+        typeof parsed.updatedAt !== 'string' ||
+        (parsed.provider !== 'mssql' && parsed.provider !== 'mongo' && parsed.provider !== 'pg')
       ) {
         return null;
       }
       return {
+        databaseId: typeof parsed.databaseId === 'string' ? parsed.databaseId : databaseId,
+        provider: parsed.provider,
         enabled: parsed.enabled,
         connected: parsed.connected,
         target: typeof parsed.target === 'string' ? parsed.target : null,
@@ -368,6 +381,7 @@ export class RedisCoordinator {
 
   async getQueryLogs(options?: {
     provider?: McpProvider;
+    databaseId?: string;
     status?: 'ok' | 'error';
     accountId?: string;
     limit?: number;
@@ -376,6 +390,7 @@ export class RedisCoordinator {
     const cutoff = Date.now() - QUERY_LOG_TTL_SECONDS * 1000;
     const limit = Math.max(1, Math.min(options?.limit ?? 100, 500));
     const accountFilter = options?.accountId?.trim().toLowerCase();
+    const databaseFilter = options?.databaseId?.trim();
 
     try {
       await this.cmdClient.zremrangebyscore(key, '-inf', cutoff);
@@ -389,6 +404,9 @@ export class RedisCoordinator {
             continue;
           }
           if (options?.provider && parsed.provider !== options.provider) {
+            continue;
+          }
+          if (databaseFilter && parsed.databaseId !== databaseFilter) {
             continue;
           }
           if (options?.status && parsed.status !== options.status) {
@@ -422,16 +440,16 @@ export class RedisCoordinator {
     await this.cmdClient.del(this.queryLogsKey());
   }
 
-  private cacheKey(provider: McpProvider, key: string): string {
-    return `${this.prefix}:cache:${provider}:${key}`;
+  private cacheKey(databaseId: string, key: string): string {
+    return `${this.prefix}:cache:db:${databaseId}:${key}`;
   }
 
-  async getCachedJson<T>(provider: McpProvider, key: string): Promise<T | null> {
+  async getCachedJson<T>(databaseId: string, key: string): Promise<T | null> {
     if (this.cacheTtlSeconds <= 0) {
       return null;
     }
     try {
-      const raw = await this.cmdClient.get(this.cacheKey(provider, key));
+      const raw = await this.cmdClient.get(this.cacheKey(databaseId, key));
       if (!raw) {
         return null;
       }
@@ -442,7 +460,7 @@ export class RedisCoordinator {
   }
 
   async setCachedJson(
-    provider: McpProvider,
+    databaseId: string,
     key: string,
     value: unknown,
     ttlSeconds = this.cacheTtlSeconds,
@@ -452,19 +470,18 @@ export class RedisCoordinator {
     }
     try {
       await this.cmdClient.set(
-        this.cacheKey(provider, key),
+        this.cacheKey(databaseId, key),
         JSON.stringify(value),
         'EX',
         Math.floor(ttlSeconds),
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      console.error(`[Redis] Failed to write cache for ${provider}:${key}:`, msg);
+      console.error(`[Redis] Failed to write cache for ${databaseId}:${key}:`, msg);
     }
   }
 
-  async invalidateProviderCache(provider: McpProvider): Promise<void> {
-    const pattern = `${this.prefix}:cache:${provider}:*`;
+  private async deleteKeysByPattern(pattern: string, label: string): Promise<void> {
     try {
       let cursor = '0';
       do {
@@ -482,8 +499,16 @@ export class RedisCoordinator {
       } while (cursor !== '0');
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      console.error(`[Redis] Failed to invalidate cache for ${provider}:`, msg);
+      console.error(`[Redis] Failed to invalidate cache for ${label}:`, msg);
     }
+  }
+
+  async invalidateDatabaseCache(databaseId: string): Promise<void> {
+    await this.deleteKeysByPattern(`${this.prefix}:cache:db:${databaseId}:*`, databaseId);
+  }
+
+  async invalidateAllDatabaseCaches(): Promise<void> {
+    await this.deleteKeysByPattern(`${this.prefix}:cache:db:*`, 'all databases');
   }
 
   async close(): Promise<void> {
@@ -512,13 +537,13 @@ export function createRedisCoordinator(config: RedisConfig): RedisCoordinator {
  */
 export async function readThroughCache<T>(
   redis: RedisCoordinator | undefined,
-  provider: McpProvider,
+  databaseId: string,
   key: string,
   fn: () => Promise<T>,
   shouldCache?: (value: T) => boolean,
 ): Promise<T> {
   if (redis) {
-    const cached = await redis.getCachedJson<T>(provider, key);
+    const cached = await redis.getCachedJson<T>(databaseId, key);
     if (cached !== null) {
       return cached;
     }
@@ -526,7 +551,7 @@ export async function readThroughCache<T>(
 
   const fresh = await fn();
   if (redis && (!shouldCache || shouldCache(fresh))) {
-    await redis.setCachedJson(provider, key, fresh);
+    await redis.setCachedJson(databaseId, key, fresh);
   }
   return fresh;
 }

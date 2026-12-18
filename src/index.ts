@@ -2,7 +2,7 @@ import type http from 'node:http';
 import path from 'node:path';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import { registerAdminRoutes } from './admin.js';
-import { loadDatabaseManager, type McpProvider } from './db/index.js';
+import { loadDatabaseManager } from './db/index.js';
 import { setQueryLogSink } from './db/logger.js';
 import { loadAccountStore } from './lib/accounts.js';
 import { loadConfig } from './lib/config.js';
@@ -13,7 +13,11 @@ import { registerOAuthRoutes } from './oauth.js';
 
 const config = loadConfig();
 const accountStore = loadAccountStore();
-const databaseManager = loadDatabaseManager(undefined, config.allowedProviders);
+const databaseManager = loadDatabaseManager(
+  undefined,
+  config.allowedProviders,
+  config.allowedDatabases,
+);
 const redis = config.redis ? createRedisCoordinator(config.redis) : undefined;
 
 const landingPageTemplate = loadTextFileOrThrow(
@@ -25,25 +29,22 @@ const notFoundPageTemplate = loadTextFileOrThrow(
   `Not-found page HTML template not found at "${path.resolve(process.cwd(), 'data', 'notFoundPage.html')}".`,
 );
 
-const ALL_PROVIDERS: readonly McpProvider[] = ['mssql', 'mongo', 'pg'];
-
 async function publishLocalDbStatuses(): Promise<void> {
   if (!redis) {
     return;
   }
   const masked = databaseManager.getMaskedConfig();
   await Promise.all(
-    ALL_PROVIDERS.map(async (provider) => {
-      if (!databaseManager.isProviderAllowedByEnv(provider)) {
-        return;
-      }
-      const entry = masked[provider];
-      await redis.publishDbStatus(provider, {
-        enabled: entry.enabled,
-        connected: entry.status.connected,
-        target: entry.status.target,
-      });
-    }),
+    masked.connections
+      .filter((conn) => conn.envAllowed)
+      .map(async (conn) => {
+        await redis.publishDbStatus(conn.id, {
+          provider: conn.provider,
+          enabled: conn.enabled,
+          connected: conn.status.connected,
+          target: conn.status.target,
+        });
+      }),
   );
 }
 
@@ -51,9 +52,16 @@ if (redis) {
   setQueryLogSink((entry) => redis.appendQueryLog(entry));
   accountStore.setOnChange(() => redis.publishReload({ scope: 'accounts' }));
 
-  databaseManager.setOnChange(async (provider) => {
-    await redis.invalidateProviderCache(provider);
-    await redis.publishReload({ scope: 'databases', provider });
+  databaseManager.setOnChange(async (event) => {
+    await redis.invalidateDatabaseCache(event.databaseId);
+    if (event.action === 'deleted') {
+      await redis.clearDbStatus(event.databaseId);
+    }
+    await redis.publishReload({
+      scope: 'databases',
+      databaseId: event.databaseId,
+      provider: event.provider,
+    });
     await publishLocalDbStatuses();
   });
 
@@ -68,9 +76,9 @@ if (redis) {
       }
 
       if (event.scope === 'databases') {
-        databaseManager.reloadFromDisk(event.provider);
+        databaseManager.reloadFromDisk(event.databaseId);
         console.log(
-          `[DB] Reloaded databases from disk via Redis broadcast (provider: ${event.provider ?? 'all'})`,
+          `[DB] Reloaded databases from disk via Redis broadcast (databaseId: ${event.databaseId ?? 'all'})`,
         );
         await publishLocalDbStatuses();
       }
@@ -111,7 +119,13 @@ app.use((req: Request, res: Response, next: NextFunction) => {
 // Register OAuth 2.1 + PKCE and stateless Streamable HTTP MCP endpoints (/mcp)
 if (config.mcpEnabled) {
   registerOAuthRoutes(app, config.oauth, accountStore, undefined, redis);
-  registerMcpRoutes(app, config, () => databaseManager.getClients(), accountStore, redis);
+  registerMcpRoutes(
+    app,
+    config,
+    (allowedDatabases) => databaseManager.getScopedClients(allowedDatabases),
+    accountStore,
+    redis,
+  );
 }
 
 // Register Admin Management UI & APIs (/admin) when enabled
@@ -199,9 +213,15 @@ const httpServer: http.Server = app.listen(config.port, config.host, () => {
       ? Array.from(config.allowedProviders).join(', ')
       : '(none)'
     : '(all from databases.json)';
+  const allowedDatabasesLabel = config.allowedDatabases
+    ? config.allowedDatabases.size > 0
+      ? Array.from(config.allowedDatabases).join(', ')
+      : '(none)'
+    : '(all from databases.json)';
 
   console.log(`[MCP] Database MCP Server listening on http://${config.host}:${config.port}`);
-  console.log(`[MCP] Allowed:    ${allowedLabel}`);
+  console.log(`[MCP] Allowed Providers: ${allowedLabel}`);
+  console.log(`[MCP] Allowed Databases: ${allowedDatabasesLabel}`);
   console.log(
     `[MCP] Providers:  ${enabledProviders.length > 0 ? enabledProviders.join(', ') : '(none)'}`,
   );
@@ -256,9 +276,7 @@ async function shutdown(signal: string): Promise<void> {
   if (redis) {
     setQueryLogSink(undefined);
     await Promise.all(
-      ALL_PROVIDERS.filter((p) => databaseManager.isProviderAllowedByEnv(p)).map((p) =>
-        redis.clearDbStatus(p),
-      ),
+      databaseManager.getLocalAllowedConnectionIds().map((id) => redis.clearDbStatus(id)),
     );
   }
 

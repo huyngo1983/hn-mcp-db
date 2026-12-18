@@ -2,11 +2,15 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { SqlValidationError, type SqlServerClient } from '../db/sql.js';
 import { readThroughCache, type RedisCoordinator } from '../lib/redis.js';
-import { logMcpToolCall } from './context.js';
+import {
+  databaseIdInputSchema,
+  logMcpToolCall,
+  resolveProviderClient,
+} from './context.js';
 
 export function registerMssqlTools(
   server: McpServer,
-  sqlClient: SqlServerClient,
+  sqlClients: Map<string, SqlServerClient>,
   redis?: RedisCoordinator,
 ): void {
   // Tool 1: mssql_list_tables
@@ -17,6 +21,7 @@ export function registerMssqlTools(
       description:
         'List available SQL Server tables and views (TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE) from INFORMATION_SCHEMA.TABLES.',
       inputSchema: {
+        databaseId: databaseIdInputSchema,
         schema: z
           .string()
           .trim()
@@ -31,14 +36,22 @@ export function registerMssqlTools(
         idempotentHint: true,
       },
     },
-    async ({ schema }) => {
-      logMcpToolCall('mssql', 'list_tables', { schema });
+    async ({ databaseId, schema }) => {
+      const resolved = resolveProviderClient('mssql', sqlClients, databaseId);
+      if ('error' in resolved) {
+        return {
+          isError: true,
+          content: [{ type: 'text', text: resolved.error }],
+        };
+      }
+
+      logMcpToolCall('mssql', 'list_tables', { databaseId: resolved.databaseId, schema });
       try {
         const tables = await readThroughCache(
           redis,
-          'mssql',
+          resolved.databaseId,
           `list_tables:${schema ?? '*'}`,
-          () => sqlClient.listTables(schema),
+          () => resolved.client.listTables(schema),
         );
 
         return {
@@ -47,6 +60,7 @@ export function registerMssqlTools(
               type: 'text',
               text: JSON.stringify(
                 {
+                  databaseId: resolved.databaseId,
                   count: tables.length,
                   tables,
                 },
@@ -74,6 +88,7 @@ export function registerMssqlTools(
       description:
         'Return column definitions (name, data type, length, nullability, primary key) for a specified SQL Server table.',
       inputSchema: {
+        databaseId: databaseIdInputSchema,
         schema: z
           .string()
           .trim()
@@ -94,9 +109,17 @@ export function registerMssqlTools(
         idempotentHint: true,
       },
     },
-    async ({ schema, table }) => {
-      logMcpToolCall('mssql', 'describe_table', { schema, table });
-      if (!sqlClient.isTableAllowed(schema, table)) {
+    async ({ databaseId, schema, table }) => {
+      const resolved = resolveProviderClient('mssql', sqlClients, databaseId);
+      if ('error' in resolved) {
+        return {
+          isError: true,
+          content: [{ type: 'text', text: resolved.error }],
+        };
+      }
+
+      logMcpToolCall('mssql', 'describe_table', { databaseId: resolved.databaseId, schema, table });
+      if (!resolved.client.isTableAllowed(schema, table)) {
         return {
           isError: true,
           content: [
@@ -111,9 +134,9 @@ export function registerMssqlTools(
       try {
         const columns = await readThroughCache(
           redis,
-          'mssql',
+          resolved.databaseId,
           `describe_table:${schema.toLowerCase()}.${table.toLowerCase()}`,
-          () => sqlClient.describeTable(schema, table),
+          () => resolved.client.describeTable(schema, table),
           (rows) => rows.length > 0,
         );
 
@@ -135,6 +158,7 @@ export function registerMssqlTools(
               type: 'text',
               text: JSON.stringify(
                 {
+                  databaseId: resolved.databaseId,
                   schema,
                   table,
                   columnCount: columns.length,
@@ -164,6 +188,7 @@ export function registerMssqlTools(
       description:
         'Execute a read-only SQL Server SELECT or WITH (CTE) query. Semicolons and write/DDL keywords are blocked. Automatically capped at 100 rows.',
       inputSchema: {
+        databaseId: databaseIdInputSchema,
         query: z
           .string()
           .trim()
@@ -177,16 +202,24 @@ export function registerMssqlTools(
         idempotentHint: true,
       },
     },
-    async ({ query }) => {
-      logMcpToolCall('mssql', 'run_select_query', { query });
+    async ({ databaseId, query }) => {
+      const resolved = resolveProviderClient('mssql', sqlClients, databaseId);
+      if ('error' in resolved) {
+        return {
+          isError: true,
+          content: [{ type: 'text', text: resolved.error }],
+        };
+      }
+
+      logMcpToolCall('mssql', 'run_select_query', { databaseId: resolved.databaseId, query });
       try {
-        const result = await sqlClient.runSelectQuery(query);
+        const result = await resolved.client.runSelectQuery(query);
 
         return {
           content: [
             {
               type: 'text',
-              text: JSON.stringify(result, null, 2),
+              text: JSON.stringify({ databaseId: resolved.databaseId, ...result }, null, 2),
             },
           ],
         };

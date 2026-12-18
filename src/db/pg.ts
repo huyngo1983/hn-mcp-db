@@ -4,6 +4,7 @@ import { isTableAllowed } from './sql.js';
 
 export type PgConfig =
   | {
+      databaseId?: string;
       mode: 'connectionString';
       connectionString: string;
       ssl: boolean;
@@ -11,6 +12,7 @@ export type PgConfig =
       allowedTables: Set<string>;
     }
   | {
+      databaseId?: string;
       mode: 'params';
       host: string;
       port: number;
@@ -126,6 +128,7 @@ function formatPgTargetFromUri(connectionString: string): string {
 }
 
 export class PostgresClient {
+  readonly databaseId: string;
   private readonly pool: Pool;
   private readonly allowedTables: Set<string>;
   private readonly targetDescription: string;
@@ -133,6 +136,7 @@ export class PostgresClient {
   private isConnected = false;
 
   constructor(pgConfig: PgConfig) {
+    this.databaseId = pgConfig.databaseId ?? 'pg-default';
     this.allowedTables = pgConfig.allowedTables;
 
     const sslOption = pgConfig.ssl
@@ -171,7 +175,7 @@ export class PostgresClient {
 
     this.pool = new Pool(poolConfig);
     this.pool.on('error', (err) => {
-      console.error('[PG Pool Error]', err);
+      console.error(`[PG Pool Error][${this.databaseId}]`, err);
       this.isConnected = false;
     });
   }
@@ -231,6 +235,7 @@ export class PostgresClient {
     return executeWithQueryLog(
       {
         provider: 'pg',
+        databaseId: this.databaseId,
         target: this.targetDescription,
         operation: 'listTables',
         query,
@@ -282,6 +287,7 @@ export class PostgresClient {
     return executeWithQueryLog(
       {
         provider: 'pg',
+        databaseId: this.databaseId,
         target: this.targetDescription,
         operation: 'describeTable',
         query,
@@ -302,6 +308,7 @@ export class PostgresClient {
     return executeWithQueryLog(
       {
         provider: 'pg',
+        databaseId: this.databaseId,
         target: this.targetDescription,
         operation: 'runSelectQuery',
         query: validatedQuery,

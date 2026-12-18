@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import {
@@ -28,6 +29,7 @@ export type DbConfig =
     };
 
 export interface MongoConfig {
+  databaseId?: string;
   uri: string;
   database?: string;
   allowedCollections: Set<string>;
@@ -40,184 +42,295 @@ export class DatabaseValidationError extends Error {
   }
 }
 
+export class DatabaseConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DatabaseConflictError';
+  }
+}
+
+export class DatabaseNotFoundError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DatabaseNotFoundError';
+  }
+}
+
 const stringListSchema = z
   .array(z.string().trim())
   .optional()
   .default([])
   .transform((items) => items.filter((item) => item.length > 0));
 
-export const MssqlSettingsSchema = z
-  .object({
-    enabled: z.boolean().default(false),
-    mode: z.enum(['connectionString', 'params']).default('connectionString'),
-    connectionString: z.string().trim().optional().default(''),
-    host: z.string().trim().optional().default('127.0.0.1'),
-    port: z.number().int().min(1).max(65535).default(1433),
-    user: z.string().trim().optional().default(''),
-    password: z.string().optional().default(''),
-    database: z.string().trim().optional().default(''),
-    encrypt: z.boolean().default(false),
-    trustServerCertificate: z.boolean().default(true),
-    allowedTables: stringListSchema,
-  })
-  .superRefine((val, ctx) => {
-    if (!val.enabled) {
-      return;
-    }
-    if (val.mode === 'connectionString') {
-      if (!val.connectionString) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['connectionString'],
-          message: 'connectionString is required when MSSQL is enabled in connectionString mode',
-        });
-      }
-      return;
-    }
-    if (!val.host) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['host'],
-        message: 'host is required when MSSQL is enabled in params mode',
-      });
-    }
-    if (!val.user) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['user'],
-        message: 'user is required when MSSQL is enabled in params mode',
-      });
-    }
-    if (!val.password) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['password'],
-        message: 'password is required when MSSQL is enabled in params mode',
-      });
-    }
-    if (!val.database) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['database'],
-        message: 'database is required when MSSQL is enabled in params mode',
-      });
-    }
-  });
+const connectionIdSchema = z
+  .string()
+  .trim()
+  .min(1, 'Database id is required')
+  .max(64, 'Database id must be at most 64 characters')
+  .regex(
+    /^[a-zA-Z0-9._-]+$/,
+    'Database id may only contain letters, numbers, ".", "_", and "-"',
+  );
 
-export const MongoSettingsSchema = z
-  .object({
-    enabled: z.boolean().default(false),
-    mode: z.enum(['uri', 'params']).default('uri'),
-    uri: z.string().trim().optional().default(''),
-    host: z.string().trim().optional().default('127.0.0.1'),
-    port: z.number().int().min(1).max(65535).default(27017),
-    user: z.string().trim().optional().default(''),
-    password: z.string().optional().default(''),
-    database: z.string().trim().optional().default(''),
-    authSource: z.string().trim().optional().default('admin'),
-    allowedCollections: stringListSchema,
-  })
-  .superRefine((val, ctx) => {
-    if (!val.enabled) {
-      return;
-    }
-    if (val.mode === 'uri') {
-      if (!val.uri || !/^mongodb(\+srv)?:\/\//i.test(val.uri)) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['uri'],
-          message: 'uri must start with "mongodb://" or "mongodb+srv://" when MongoDB is enabled in uri mode',
-        });
-      }
-      return;
-    }
-    if (!val.host) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['host'],
-        message: 'host is required when MongoDB is enabled in params mode',
-      });
-    }
-    if (!val.database) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['database'],
-        message: 'database is required when MongoDB is enabled in params mode',
-      });
-    }
-  });
+const connectionNameSchema = z
+  .string()
+  .trim()
+  .min(1, 'Database name is required')
+  .max(120, 'Database name must be at most 120 characters');
 
-export const PgSettingsSchema = z
-  .object({
-    enabled: z.boolean().default(false),
-    mode: z.enum(['connectionString', 'params']).default('connectionString'),
-    connectionString: z.string().trim().optional().default(''),
-    host: z.string().trim().optional().default('127.0.0.1'),
-    port: z.number().int().min(1).max(65535).default(5432),
-    user: z.string().trim().optional().default(''),
-    password: z.string().optional().default(''),
-    database: z.string().trim().optional().default(''),
-    ssl: z.boolean().default(false),
-    rejectUnauthorized: z.boolean().default(false),
-    allowedTables: stringListSchema,
-  })
-  .superRefine((val, ctx) => {
-    if (!val.enabled) {
-      return;
-    }
-    if (val.mode === 'connectionString') {
-      if (!val.connectionString || !/^postgres(ql)?:\/\//i.test(val.connectionString)) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['connectionString'],
-          message:
-            'connectionString must start with "postgres://" or "postgresql://" when PostgreSQL is enabled in connectionString mode',
-        });
-      }
-      return;
-    }
-    if (!val.host) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['host'],
-        message: 'host is required when PostgreSQL is enabled in params mode',
-      });
-    }
-    if (!val.user) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['user'],
-        message: 'user is required when PostgreSQL is enabled in params mode',
-      });
-    }
-    if (!val.password) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['password'],
-        message: 'password is required when PostgreSQL is enabled in params mode',
-      });
-    }
-    if (!val.database) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['database'],
-        message: 'database is required when PostgreSQL is enabled in params mode',
-      });
-    }
-  });
+const connectionDescriptionSchema = z
+  .string()
+  .trim()
+  .max(500, 'Database description must be at most 500 characters')
+  .optional()
+  .default('');
 
-export const DatabasesDataSchema = z.object({
-  mssql: MssqlSettingsSchema,
-  mongo: MongoSettingsSchema,
+// -----------------------------------------------------------------------------
+// Legacy v1 Schemas (kept for automatic v1 -> v2 migration)
+// -----------------------------------------------------------------------------
+
+const MssqlBaseFields = {
+  enabled: z.boolean().default(false),
+  mode: z.enum(['connectionString', 'params']).default('connectionString'),
+  connectionString: z.string().trim().optional().default(''),
+  host: z.string().trim().optional().default('127.0.0.1'),
+  port: z.number().int().min(1).max(65535).default(1433),
+  user: z.string().trim().optional().default(''),
+  password: z.string().optional().default(''),
+  database: z.string().trim().optional().default(''),
+  encrypt: z.boolean().default(false),
+  trustServerCertificate: z.boolean().default(true),
+  allowedTables: stringListSchema,
+};
+
+const MongoBaseFields = {
+  enabled: z.boolean().default(false),
+  mode: z.enum(['uri', 'params']).default('uri'),
+  uri: z.string().trim().optional().default(''),
+  host: z.string().trim().optional().default('127.0.0.1'),
+  port: z.number().int().min(1).max(65535).default(27017),
+  user: z.string().trim().optional().default(''),
+  password: z.string().optional().default(''),
+  database: z.string().trim().optional().default(''),
+  authSource: z.string().trim().optional().default('admin'),
+  allowedCollections: stringListSchema,
+};
+
+const PgBaseFields = {
+  enabled: z.boolean().default(false),
+  mode: z.enum(['connectionString', 'params']).default('connectionString'),
+  connectionString: z.string().trim().optional().default(''),
+  host: z.string().trim().optional().default('127.0.0.1'),
+  port: z.number().int().min(1).max(65535).default(5432),
+  user: z.string().trim().optional().default(''),
+  password: z.string().optional().default(''),
+  database: z.string().trim().optional().default(''),
+  ssl: z.boolean().default(false),
+  rejectUnauthorized: z.boolean().default(false),
+  allowedTables: stringListSchema,
+};
+
+function validateMssqlEnabledFields(
+  val: z.infer<z.ZodObject<typeof MssqlBaseFields>>,
+  ctx: z.RefinementCtx,
+): void {
+  if (!val.enabled) {
+    return;
+  }
+  if (val.mode === 'connectionString') {
+    if (!val.connectionString) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['connectionString'],
+        message: 'connectionString is required when MSSQL is enabled in connectionString mode',
+      });
+    }
+    return;
+  }
+  if (!val.host) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['host'],
+      message: 'host is required when MSSQL is enabled in params mode',
+    });
+  }
+  if (!val.user) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['user'],
+      message: 'user is required when MSSQL is enabled in params mode',
+    });
+  }
+  if (!val.password) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['password'],
+      message: 'password is required when MSSQL is enabled in params mode',
+    });
+  }
+  if (!val.database) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['database'],
+      message: 'database is required when MSSQL is enabled in params mode',
+    });
+  }
+}
+
+function validateMongoEnabledFields(
+  val: z.infer<z.ZodObject<typeof MongoBaseFields>>,
+  ctx: z.RefinementCtx,
+): void {
+  if (!val.enabled) {
+    return;
+  }
+  if (val.mode === 'uri') {
+    if (!val.uri || !/^mongodb(\+srv)?:\/\//i.test(val.uri)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['uri'],
+        message: 'uri must start with "mongodb://" or "mongodb+srv://" when MongoDB is enabled in uri mode',
+      });
+    }
+    return;
+  }
+  if (!val.host) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['host'],
+      message: 'host is required when MongoDB is enabled in params mode',
+    });
+  }
+  if (!val.database) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['database'],
+      message: 'database is required when MongoDB is enabled in params mode',
+    });
+  }
+}
+
+function validatePgEnabledFields(
+  val: z.infer<z.ZodObject<typeof PgBaseFields>>,
+  ctx: z.RefinementCtx,
+): void {
+  if (!val.enabled) {
+    return;
+  }
+  if (val.mode === 'connectionString') {
+    if (!val.connectionString || !/^postgres(ql)?:\/\//i.test(val.connectionString)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['connectionString'],
+        message:
+          'connectionString must start with "postgres://" or "postgresql://" when PostgreSQL is enabled in connectionString mode',
+      });
+    }
+    return;
+  }
+  if (!val.host) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['host'],
+      message: 'host is required when PostgreSQL is enabled in params mode',
+    });
+  }
+  if (!val.user) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['user'],
+      message: 'user is required when PostgreSQL is enabled in params mode',
+    });
+  }
+  if (!val.password) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['password'],
+      message: 'password is required when PostgreSQL is enabled in params mode',
+    });
+  }
+  if (!val.database) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['database'],
+      message: 'database is required when PostgreSQL is enabled in params mode',
+    });
+  }
+}
+
+export const MssqlSettingsSchema = z.object(MssqlBaseFields).superRefine(validateMssqlEnabledFields);
+export const MongoSettingsSchema = z.object(MongoBaseFields).superRefine(validateMongoEnabledFields);
+export const PgSettingsSchema = z.object(PgBaseFields).superRefine(validatePgEnabledFields);
+
+export const DatabasesDataV1Schema = z.object({
+  mssql: z.preprocess((v) => v ?? {}, MssqlSettingsSchema),
+  mongo: z.preprocess((v) => v ?? {}, MongoSettingsSchema),
   pg: z.preprocess((v) => v ?? {}, PgSettingsSchema),
 });
 
 export type MssqlSettings = z.infer<typeof MssqlSettingsSchema>;
 export type MongoSettings = z.infer<typeof MongoSettingsSchema>;
 export type PgSettings = z.infer<typeof PgSettingsSchema>;
-export type DatabasesData = z.infer<typeof DatabasesDataSchema>;
+export type DatabasesDataV1 = z.infer<typeof DatabasesDataV1Schema>;
+
+// -----------------------------------------------------------------------------
+// Version 2 Schemas (Multiple Named Connections per Provider)
+// -----------------------------------------------------------------------------
+
+const CommonConnectionFields = {
+  id: connectionIdSchema,
+  name: connectionNameSchema,
+  description: connectionDescriptionSchema,
+};
+
+export const MssqlConnectionBaseSchema = z.object({
+  ...CommonConnectionFields,
+  provider: z.literal('mssql'),
+  ...MssqlBaseFields,
+});
+
+export const MongoConnectionBaseSchema = z.object({
+  ...CommonConnectionFields,
+  provider: z.literal('mongo'),
+  ...MongoBaseFields,
+});
+
+export const PgConnectionBaseSchema = z.object({
+  ...CommonConnectionFields,
+  provider: z.literal('pg'),
+  ...PgBaseFields,
+});
+
+export const DatabaseConnectionSchema = z
+  .discriminatedUnion('provider', [
+    MssqlConnectionBaseSchema,
+    MongoConnectionBaseSchema,
+    PgConnectionBaseSchema,
+  ])
+  .superRefine((val, ctx) => {
+    if (val.provider === 'mssql') {
+      validateMssqlEnabledFields(val, ctx);
+    } else if (val.provider === 'mongo') {
+      validateMongoEnabledFields(val, ctx);
+    } else {
+      validatePgEnabledFields(val, ctx);
+    }
+  });
+
+export const DatabasesDataV2Schema = z.object({
+  version: z.literal(2),
+  connections: z.array(DatabaseConnectionSchema).default([]),
+});
+
+export type MssqlConnectionConfig = z.infer<typeof MssqlConnectionBaseSchema>;
+export type MongoConnectionConfig = z.infer<typeof MongoConnectionBaseSchema>;
+export type PgConnectionConfig = z.infer<typeof PgConnectionBaseSchema>;
+export type DatabaseConnectionConfig = z.infer<typeof DatabaseConnectionSchema>;
+export type DatabasesDataV2 = z.infer<typeof DatabasesDataV2Schema>;
 
 export interface MssqlSettingsPatch {
+  name?: string;
+  description?: string;
   enabled?: boolean;
   mode?: 'connectionString' | 'params';
   connectionString?: string;
@@ -234,6 +347,8 @@ export interface MssqlSettingsPatch {
 }
 
 export interface MongoSettingsPatch {
+  name?: string;
+  description?: string;
   enabled?: boolean;
   mode?: 'uri' | 'params';
   uri?: string;
@@ -249,6 +364,8 @@ export interface MongoSettingsPatch {
 }
 
 export interface PgSettingsPatch {
+  name?: string;
+  description?: string;
   enabled?: boolean;
   mode?: 'connectionString' | 'params';
   connectionString?: string;
@@ -264,8 +381,28 @@ export interface PgSettingsPatch {
   allowedTables?: string[];
 }
 
-export interface MaskedMssqlConfig {
+export type CreateConnectionInput =
+  | ({ id: string; name: string; description?: string; provider: 'mssql' } & MssqlSettingsPatch)
+  | ({ id: string; name: string; description?: string; provider: 'mongo' } & MongoSettingsPatch)
+  | ({ id: string; name: string; description?: string; provider: 'pg' } & PgSettingsPatch);
+
+export type UpdateConnectionPatch =
+  | ({ provider?: 'mssql' } & MssqlSettingsPatch)
+  | ({ provider?: 'mongo' } & MongoSettingsPatch)
+  | ({ provider?: 'pg' } & PgSettingsPatch);
+
+export interface ConnectionStatusInfo {
+  connected: boolean;
+  target: string | null;
+}
+
+export interface MaskedMssqlConnection {
+  id: string;
+  name: string;
+  description: string;
+  provider: 'mssql';
   enabled: boolean;
+  envAllowed: boolean;
   mode: 'connectionString' | 'params';
   hasConnectionString: boolean;
   connectionStringMasked: string | null;
@@ -277,14 +414,16 @@ export interface MaskedMssqlConfig {
   encrypt: boolean;
   trustServerCertificate: boolean;
   allowedTables: string[];
-  status: {
-    connected: boolean;
-    target: string | null;
-  };
+  status: ConnectionStatusInfo;
 }
 
-export interface MaskedMongoConfig {
+export interface MaskedMongoConnection {
+  id: string;
+  name: string;
+  description: string;
+  provider: 'mongo';
   enabled: boolean;
+  envAllowed: boolean;
   mode: 'uri' | 'params';
   hasUri: boolean;
   uriMasked: string | null;
@@ -295,14 +434,16 @@ export interface MaskedMongoConfig {
   database: string;
   authSource: string;
   allowedCollections: string[];
-  status: {
-    connected: boolean;
-    target: string | null;
-  };
+  status: ConnectionStatusInfo;
 }
 
-export interface MaskedPgConfig {
+export interface MaskedPgConnection {
+  id: string;
+  name: string;
+  description: string;
+  provider: 'pg';
   enabled: boolean;
+  envAllowed: boolean;
   mode: 'connectionString' | 'params';
   hasConnectionString: boolean;
   connectionStringMasked: string | null;
@@ -314,21 +455,47 @@ export interface MaskedPgConfig {
   ssl: boolean;
   rejectUnauthorized: boolean;
   allowedTables: string[];
-  status: {
-    connected: boolean;
-    target: string | null;
-  };
+  status: ConnectionStatusInfo;
 }
 
+export type MaskedDatabaseConnection =
+  | MaskedMssqlConnection
+  | MaskedMongoConnection
+  | MaskedPgConnection;
+
 export interface MaskedDatabasesConfig {
-  mssql: MaskedMssqlConfig;
-  mongo: MaskedMongoConfig;
-  pg: MaskedPgConfig;
+  version: 2;
+  connections: MaskedDatabaseConnection[];
+}
+
+export interface McpDatabaseEntry {
+  id: string;
+  name: string;
+  provider: McpProvider;
+  description: string;
+}
+
+export interface ScopedMcpClients {
+  databases: McpDatabaseEntry[];
+  mssql: Map<string, SqlServerClient>;
+  mongo: Map<string, MongoDbClient>;
+  pg: Map<string, PostgresClient>;
+}
+
+export interface DatabaseHealthEntry {
+  id: string;
+  name: string;
+  provider: McpProvider;
+  enabled: boolean;
+  envAllowed: boolean;
+  connected: boolean;
 }
 
 export interface DatabaseHealthStatus {
   allowedProviders: McpProvider[] | null;
+  allowedDatabases: string[] | null;
   providers: McpProvider[];
+  databases: DatabaseHealthEntry[];
   sql: {
     enabled: boolean;
     connected: boolean;
@@ -349,13 +516,38 @@ export interface ConnectionTestResult {
   error?: string;
 }
 
-function validateDatabasesData(raw: unknown): DatabasesData {
-  const parsed = DatabasesDataSchema.safeParse(raw);
+export interface DatabaseChangeEvent {
+  databaseId: string;
+  provider: McpProvider;
+  action: 'created' | 'updated' | 'deleted';
+}
+
+type AnyDbClient = SqlServerClient | MongoDbClient | PostgresClient;
+
+interface ManagedDbClient {
+  id: string;
+  name: string;
+  description: string;
+  provider: McpProvider;
+  client: AnyDbClient;
+}
+
+export function validateDatabasesDataV2(raw: unknown): DatabasesDataV2 {
+  const parsed = DatabasesDataV2Schema.safeParse(raw);
   if (!parsed.success) {
     throw new DatabaseValidationError(
       `Invalid databases configuration: ${formatZodIssues(parsed.error.issues)}`,
     );
   }
+
+  const seenIds = new Set<string>();
+  for (const conn of parsed.data.connections) {
+    if (seenIds.has(conn.id)) {
+      throw new DatabaseConflictError(`Duplicate database connection id: "${conn.id}"`);
+    }
+    seenIds.add(conn.id);
+  }
+
   return parsed.data;
 }
 
@@ -414,7 +606,7 @@ export function maskPgConnectionString(raw: string): string {
   }
 }
 
-function buildSqlClient(settings: MssqlSettings): SqlServerClient | undefined {
+function buildSqlClient(settings: MssqlConnectionConfig): SqlServerClient | undefined {
   if (!settings.enabled) {
     return undefined;
   }
@@ -439,14 +631,14 @@ function buildSqlClient(settings: MssqlSettings): SqlServerClient | undefined {
   const allowedTables = new Set(settings.allowedTables.map((item) => item.toLowerCase()));
 
   try {
-    return new SqlServerClient(dbConfig, allowedTables);
+    return new SqlServerClient(dbConfig, allowedTables, settings.id);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     throw new DatabaseValidationError(msg);
   }
 }
 
-function buildMongoClient(settings: MongoSettings): MongoDbClient | undefined {
+function buildMongoClient(settings: MongoConnectionConfig): MongoDbClient | undefined {
   if (!settings.enabled) {
     return undefined;
   }
@@ -465,6 +657,7 @@ function buildMongoClient(settings: MongoSettings): MongoDbClient | undefined {
 
   try {
     return new MongoDbClient({
+      databaseId: settings.id,
       uri,
       database: settings.database || undefined,
       allowedCollections,
@@ -475,7 +668,7 @@ function buildMongoClient(settings: MongoSettings): MongoDbClient | undefined {
   }
 }
 
-function buildPgClient(settings: PgSettings): PostgresClient | undefined {
+function buildPgClient(settings: PgConnectionConfig): PostgresClient | undefined {
   if (!settings.enabled) {
     return undefined;
   }
@@ -484,6 +677,7 @@ function buildPgClient(settings: PgSettings): PostgresClient | undefined {
   const pgConfig: PgConfig =
     settings.mode === 'connectionString'
       ? {
+          databaseId: settings.id,
           mode: 'connectionString',
           connectionString: settings.connectionString,
           ssl: settings.ssl,
@@ -491,6 +685,7 @@ function buildPgClient(settings: PgSettings): PostgresClient | undefined {
           allowedTables,
         }
       : {
+          databaseId: settings.id,
           mode: 'params',
           host: settings.host,
           port: settings.port,
@@ -510,52 +705,88 @@ function buildPgClient(settings: PgSettings): PostgresClient | undefined {
   }
 }
 
+function buildClientForConnection(conn: DatabaseConnectionConfig): AnyDbClient | undefined {
+  if (conn.provider === 'mssql') {
+    return buildSqlClient(conn);
+  }
+  if (conn.provider === 'mongo') {
+    return buildMongoClient(conn);
+  }
+  return buildPgClient(conn);
+}
+
+function cloneConnection(conn: DatabaseConnectionConfig): DatabaseConnectionConfig {
+  if (conn.provider === 'mssql') {
+    return { ...conn, allowedTables: [...conn.allowedTables] };
+  }
+  if (conn.provider === 'mongo') {
+    return { ...conn, allowedCollections: [...conn.allowedCollections] };
+  }
+  return { ...conn, allowedTables: [...conn.allowedTables] };
+}
+
 /**
- * Manages SQL Server, MongoDB, and PostgreSQL configurations and live connection pools backed by data/databases.json.
+ * Manages multiple named SQL Server, MongoDB, and PostgreSQL connections backed by data/databases.json (v2).
  */
 export class DatabaseManager {
   private readonly filePath: string;
   private readonly allowedProviders: Set<McpProvider> | null;
-  private data: DatabasesData;
-  private sqlClient?: SqlServerClient;
-  private mongoClient?: MongoDbClient;
-  private pgClient?: PostgresClient;
+  private readonly allowedDatabases: Set<string> | null;
+  private data: DatabasesDataV2;
+  private readonly clients = new Map<string, ManagedDbClient>();
   private writeChain: Promise<void> = Promise.resolve();
-  private onChangeHandler?: (provider: McpProvider) => void | Promise<void>;
+  private onChangeHandler?: (event: DatabaseChangeEvent) => void | Promise<void>;
 
   constructor(
     filePath: string,
-    initialData: DatabasesData,
+    initialData: DatabasesDataV2,
     allowedProviders: Set<McpProvider> | null = null,
+    allowedDatabases: Set<string> | null = null,
   ) {
     this.filePath = filePath;
     this.allowedProviders = allowedProviders;
+    this.allowedDatabases = allowedDatabases;
     this.data = initialData;
-    this.sqlClient = this.isProviderAllowedByEnv('mssql')
-      ? buildSqlClient(initialData.mssql)
-      : undefined;
-    this.mongoClient = this.isProviderAllowedByEnv('mongo')
-      ? buildMongoClient(initialData.mongo)
-      : undefined;
-    this.pgClient = this.isProviderAllowedByEnv('pg')
-      ? buildPgClient(initialData.pg)
-      : undefined;
+
+    for (const conn of initialData.connections) {
+      if (!this.isConnectionAllowedByEnv(conn)) {
+        continue;
+      }
+      const client = buildClientForConnection(conn);
+      if (client) {
+        this.clients.set(conn.id, {
+          id: conn.id,
+          name: conn.name,
+          description: conn.description,
+          provider: conn.provider,
+          client,
+        });
+      }
+    }
   }
 
   isProviderAllowedByEnv(provider: McpProvider): boolean {
     return this.allowedProviders === null || this.allowedProviders.has(provider);
   }
 
-  setOnChange(handler: (provider: McpProvider) => void | Promise<void>): void {
+  isDatabaseAllowedByEnv(id: string): boolean {
+    return this.allowedDatabases === null || this.allowedDatabases.has(id);
+  }
+
+  isConnectionAllowedByEnv(conn: Pick<DatabaseConnectionConfig, 'id' | 'provider'>): boolean {
+    return this.isProviderAllowedByEnv(conn.provider) && this.isDatabaseAllowedByEnv(conn.id);
+  }
+
+  setOnChange(handler: (event: DatabaseChangeEvent) => void | Promise<void>): void {
     this.onChangeHandler = handler;
   }
 
-  private notifyChange(provider: McpProvider): void {
+  private notifyChange(event: DatabaseChangeEvent): void {
     if (!this.onChangeHandler) {
       return;
     }
-    void Promise.resolve(this.onChangeHandler(provider)).catch((err: unknown) => {
-      console.error(`[DB] onChange hook error for ${provider}:`, err);
+    void Promise.resolve(this.onChangeHandler(event)).catch((err: unknown) => {
+      console.error(`[DB] onChange hook error for ${event.databaseId}:`, err);
     });
   }
 
@@ -563,205 +794,260 @@ export class DatabaseManager {
     return this.filePath;
   }
 
-  getClients(): {
-    sqlClient?: SqlServerClient;
-    mongoClient?: MongoDbClient;
-    pgClient?: PostgresClient;
-  } {
-    return {
-      sqlClient: this.sqlClient,
-      mongoClient: this.mongoClient,
-      pgClient: this.pgClient,
-    };
+  getScopedClients(allowedDatabases?: readonly string[]): ScopedMcpClients {
+    const accountFilter =
+      allowedDatabases && allowedDatabases.length > 0 ? new Set(allowedDatabases) : null;
+
+    const databases: McpDatabaseEntry[] = [];
+    const mssql = new Map<string, SqlServerClient>();
+    const mongo = new Map<string, MongoDbClient>();
+    const pg = new Map<string, PostgresClient>();
+
+    for (const conn of this.data.connections) {
+      const managed = this.clients.get(conn.id);
+      if (!managed) {
+        continue;
+      }
+      if (accountFilter && !accountFilter.has(managed.id)) {
+        continue;
+      }
+      databases.push({
+        id: managed.id,
+        name: managed.name,
+        provider: managed.provider,
+        description: managed.description,
+      });
+
+      if (managed.provider === 'mssql') {
+        mssql.set(managed.id, managed.client as SqlServerClient);
+      } else if (managed.provider === 'mongo') {
+        mongo.set(managed.id, managed.client as MongoDbClient);
+      } else {
+        pg.set(managed.id, managed.client as PostgresClient);
+      }
+    }
+
+    return { databases, mssql, mongo, pg };
   }
 
   getEnabledProviders(): McpProvider[] {
-    const providers: McpProvider[] = [];
-    if (this.sqlClient) {
-      providers.push('mssql');
+    const seen = new Set<McpProvider>();
+    for (const managed of this.clients.values()) {
+      seen.add(managed.provider);
     }
-    if (this.mongoClient) {
-      providers.push('mongo');
-    }
-    if (this.pgClient) {
-      providers.push('pg');
-    }
-    return providers;
+    return Array.from(seen);
+  }
+
+  getLocalAllowedConnectionIds(): string[] {
+    return this.data.connections
+      .filter((conn) => this.isConnectionAllowedByEnv(conn))
+      .map((conn) => conn.id);
   }
 
   getHealthStatus(): DatabaseHealthStatus {
+    const databases: DatabaseHealthEntry[] = this.data.connections.map((conn) => {
+      const envAllowed = this.isConnectionAllowedByEnv(conn);
+      const managed = this.clients.get(conn.id);
+      return {
+        id: conn.id,
+        name: conn.name,
+        provider: conn.provider,
+        enabled: conn.enabled,
+        envAllowed,
+        connected: managed?.client.connected ?? false,
+      };
+    });
+
+    const summarizeProvider = (provider: McpProvider) => {
+      const active = Array.from(this.clients.values()).filter((m) => m.provider === provider);
+      return {
+        enabled: active.length > 0,
+        connected: active.some((m) => m.client.connected),
+      };
+    };
+
     return {
       allowedProviders:
         this.allowedProviders === null ? null : Array.from(this.allowedProviders),
+      allowedDatabases:
+        this.allowedDatabases === null ? null : Array.from(this.allowedDatabases),
       providers: this.getEnabledProviders(),
-      sql: {
-        enabled: Boolean(this.sqlClient),
-        connected: this.sqlClient?.connected ?? false,
-      },
-      mongo: {
-        enabled: Boolean(this.mongoClient),
-        connected: this.mongoClient?.connected ?? false,
-      },
-      pg: {
-        enabled: Boolean(this.pgClient),
-        connected: this.pgClient?.connected ?? false,
-      },
+      databases,
+      sql: summarizeProvider('mssql'),
+      mongo: summarizeProvider('mongo'),
+      pg: summarizeProvider('pg'),
+    };
+  }
+
+  private maskConnection(conn: DatabaseConnectionConfig): MaskedDatabaseConnection {
+    const managed = this.clients.get(conn.id);
+    const status: ConnectionStatusInfo = {
+      connected: managed?.client.connected ?? false,
+      target: managed?.client.target ?? null,
+    };
+    const envAllowed = this.isConnectionAllowedByEnv(conn);
+
+    if (conn.provider === 'mssql') {
+      return {
+        id: conn.id,
+        name: conn.name,
+        description: conn.description,
+        provider: 'mssql',
+        enabled: conn.enabled,
+        envAllowed,
+        mode: conn.mode,
+        hasConnectionString: Boolean(conn.connectionString),
+        connectionStringMasked: conn.connectionString
+          ? maskSqlConnectionString(conn.connectionString)
+          : null,
+        host: conn.host,
+        port: conn.port,
+        user: conn.user,
+        hasPassword: Boolean(conn.password),
+        database: conn.database,
+        encrypt: conn.encrypt,
+        trustServerCertificate: conn.trustServerCertificate,
+        allowedTables: [...conn.allowedTables],
+        status,
+      };
+    }
+
+    if (conn.provider === 'mongo') {
+      return {
+        id: conn.id,
+        name: conn.name,
+        description: conn.description,
+        provider: 'mongo',
+        enabled: conn.enabled,
+        envAllowed,
+        mode: conn.mode,
+        hasUri: Boolean(conn.uri),
+        uriMasked: conn.uri ? maskMongoUri(conn.uri) : null,
+        host: conn.host,
+        port: conn.port,
+        user: conn.user,
+        hasPassword: Boolean(conn.password),
+        database: conn.database,
+        authSource: conn.authSource,
+        allowedCollections: [...conn.allowedCollections],
+        status,
+      };
+    }
+
+    return {
+      id: conn.id,
+      name: conn.name,
+      description: conn.description,
+      provider: 'pg',
+      enabled: conn.enabled,
+      envAllowed,
+      mode: conn.mode,
+      hasConnectionString: Boolean(conn.connectionString),
+      connectionStringMasked: conn.connectionString
+        ? maskPgConnectionString(conn.connectionString)
+        : null,
+      host: conn.host,
+      port: conn.port,
+      user: conn.user,
+      hasPassword: Boolean(conn.password),
+      database: conn.database,
+      ssl: conn.ssl,
+      rejectUnauthorized: conn.rejectUnauthorized,
+      allowedTables: [...conn.allowedTables],
+      status,
     };
   }
 
   getMaskedConfig(): MaskedDatabasesConfig {
-    const { mssql, mongo, pg } = this.data;
     return {
-      mssql: {
-        enabled: mssql.enabled,
-        mode: mssql.mode,
-        hasConnectionString: Boolean(mssql.connectionString),
-        connectionStringMasked: mssql.connectionString
-          ? maskSqlConnectionString(mssql.connectionString)
-          : null,
-        host: mssql.host,
-        port: mssql.port,
-        user: mssql.user,
-        hasPassword: Boolean(mssql.password),
-        database: mssql.database,
-        encrypt: mssql.encrypt,
-        trustServerCertificate: mssql.trustServerCertificate,
-        allowedTables: [...mssql.allowedTables],
-        status: {
-          connected: this.sqlClient?.connected ?? false,
-          target: this.sqlClient?.target ?? null,
-        },
-      },
-      mongo: {
-        enabled: mongo.enabled,
-        mode: mongo.mode,
-        hasUri: Boolean(mongo.uri),
-        uriMasked: mongo.uri ? maskMongoUri(mongo.uri) : null,
-        host: mongo.host,
-        port: mongo.port,
-        user: mongo.user,
-        hasPassword: Boolean(mongo.password),
-        database: mongo.database,
-        authSource: mongo.authSource,
-        allowedCollections: [...mongo.allowedCollections],
-        status: {
-          connected: this.mongoClient?.connected ?? false,
-          target: this.mongoClient?.target ?? null,
-        },
-      },
-      pg: {
-        enabled: pg.enabled,
-        mode: pg.mode,
-        hasConnectionString: Boolean(pg.connectionString),
-        connectionStringMasked: pg.connectionString
-          ? maskPgConnectionString(pg.connectionString)
-          : null,
-        host: pg.host,
-        port: pg.port,
-        user: pg.user,
-        hasPassword: Boolean(pg.password),
-        database: pg.database,
-        ssl: pg.ssl,
-        rejectUnauthorized: pg.rejectUnauthorized,
-        allowedTables: [...pg.allowedTables],
-        status: {
-          connected: this.pgClient?.connected ?? false,
-          target: this.pgClient?.target ?? null,
-        },
-      },
+      version: 2,
+      connections: this.data.connections.map((conn) => this.maskConnection(conn)),
     };
   }
 
   warmup(): void {
-    this.warmupSqlClient(this.sqlClient);
-    this.warmupMongoClient(this.mongoClient);
-    this.warmupPgClient(this.pgClient);
+    for (const managed of this.clients.values()) {
+      this.warmupManagedClient(managed);
+    }
   }
 
-  private warmupSqlClient(client: SqlServerClient | undefined): void {
-    if (!client) {
+  private warmupManagedClient(managed: ManagedDbClient | undefined): void {
+    if (!managed) {
       return;
     }
-    void client
-      .getPool()
-      .then(() => {
-        console.log(`[SQL] Connected to ${client.target}`);
-      })
-      .catch((err: unknown) => {
-        const msg = err instanceof Error ? err.message : String(err);
-        console.error(
-          `[SQL] Initial connection failed (${msg}). Will retry automatically on incoming MCP tool calls. target: ${client.target}`,
-          err,
-        );
-      });
-  }
 
-  private warmupMongoClient(client: MongoDbClient | undefined): void {
-    if (!client) {
+    if (managed.provider === 'mssql') {
+      const sqlClient = managed.client as SqlServerClient;
+      void sqlClient
+        .getPool()
+        .then(() => {
+          console.log(`[SQL][${managed.id}] Connected to ${sqlClient.target}`);
+        })
+        .catch((err: unknown) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          console.error(
+            `[SQL][${managed.id}] Initial connection failed (${msg}). Will retry automatically on incoming MCP tool calls. target: ${sqlClient.target}`,
+            err,
+          );
+        });
       return;
     }
-    void client
+
+    if (managed.provider === 'mongo') {
+      const mongoClient = managed.client as MongoDbClient;
+      void mongoClient
+        .connect()
+        .then(() => {
+          console.log(`[Mongo][${managed.id}] Connected to ${mongoClient.target}`);
+        })
+        .catch((err: unknown) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          console.error(
+            `[Mongo][${managed.id}] Initial connection failed (${msg}). Will retry automatically on incoming MCP tool calls. target: ${mongoClient.target}`,
+            err,
+          );
+        });
+      return;
+    }
+
+    const pgClient = managed.client as PostgresClient;
+    void pgClient
       .connect()
       .then(() => {
-        console.log(`[Mongo] Connected to ${client.target}`);
+        console.log(`[PG][${managed.id}] Connected to ${pgClient.target}`);
       })
       .catch((err: unknown) => {
         const msg = err instanceof Error ? err.message : String(err);
         console.error(
-          `[Mongo] Initial connection failed (${msg}). Will retry automatically on incoming MCP tool calls. target: ${client.target}`,
+          `[PG][${managed.id}] Initial connection failed (${msg}). Will retry automatically on incoming MCP tool calls. target: ${pgClient.target}`,
           err,
         );
       });
   }
 
-  private warmupPgClient(client: PostgresClient | undefined): void {
-    if (!client) {
-      return;
-    }
-    void client
-      .connect()
-      .then(() => {
-        console.log(`[PG] Connected to ${client.target}`);
-      })
-      .catch((err: unknown) => {
-        const msg = err instanceof Error ? err.message : String(err);
-        console.error(
-          `[PG] Initial connection failed (${msg}). Will retry automatically on incoming MCP tool calls. target: ${client.target}`,
-          err,
-        );
-      });
+  private closeClientAsync(id: string, client: AnyDbClient): void {
+    void client.close().catch((err: unknown) => {
+      console.error(`[DB][${id}] Error closing previous connection:`, err);
+    });
   }
 
   async closeAll(): Promise<void> {
-    if (this.sqlClient) {
-      try {
-        await this.sqlClient.close();
-        console.log('[SQL] Connection pool closed.');
-      } catch (err) {
-        console.error('[SQL] Error closing connection pool:', err);
-      }
-    }
+    const entries = Array.from(this.clients.entries());
+    this.clients.clear();
 
-    if (this.mongoClient) {
-      try {
-        await this.mongoClient.close();
-        console.log('[Mongo] Client connection closed.');
-      } catch (err) {
-        console.error('[Mongo] Error closing client connection:', err);
-      }
-    }
-
-    if (this.pgClient) {
-      try {
-        await this.pgClient.close();
-        console.log('[PG] Connection pool closed.');
-      } catch (err) {
-        console.error('[PG] Error closing connection pool:', err);
-      }
-    }
+    await Promise.all(
+      entries.map(async ([id, managed]) => {
+        try {
+          await managed.client.close();
+          console.log(`[DB][${id}] Connection closed.`);
+        } catch (err) {
+          console.error(`[DB][${id}] Error closing connection:`, err);
+        }
+      }),
+    );
   }
 
-  private mergeMssql(base: MssqlSettings, patch: MssqlSettingsPatch): MssqlSettings {
+  private mergeMssql(base: MssqlConnectionConfig, patch: MssqlSettingsPatch): MssqlConnectionConfig {
     const nextConnectionString = patch.clearConnectionString
       ? ''
       : patch.connectionString !== undefined && patch.connectionString.trim() !== ''
@@ -775,6 +1061,10 @@ export class DatabaseManager {
         : base.password;
 
     return {
+      id: base.id,
+      name: patch.name !== undefined ? patch.name : base.name,
+      description: patch.description !== undefined ? patch.description : base.description,
+      provider: 'mssql',
       enabled: patch.enabled !== undefined ? patch.enabled : base.enabled,
       mode: patch.mode !== undefined ? patch.mode : base.mode,
       connectionString: nextConnectionString,
@@ -793,7 +1083,7 @@ export class DatabaseManager {
     };
   }
 
-  private mergeMongo(base: MongoSettings, patch: MongoSettingsPatch): MongoSettings {
+  private mergeMongo(base: MongoConnectionConfig, patch: MongoSettingsPatch): MongoConnectionConfig {
     const nextUri = patch.clearUri
       ? ''
       : patch.uri !== undefined && patch.uri.trim() !== ''
@@ -807,6 +1097,10 @@ export class DatabaseManager {
         : base.password;
 
     return {
+      id: base.id,
+      name: patch.name !== undefined ? patch.name : base.name,
+      description: patch.description !== undefined ? patch.description : base.description,
+      provider: 'mongo',
       enabled: patch.enabled !== undefined ? patch.enabled : base.enabled,
       mode: patch.mode !== undefined ? patch.mode : base.mode,
       uri: nextUri,
@@ -823,7 +1117,7 @@ export class DatabaseManager {
     };
   }
 
-  private mergePg(base: PgSettings, patch: PgSettingsPatch): PgSettings {
+  private mergePg(base: PgConnectionConfig, patch: PgSettingsPatch): PgConnectionConfig {
     const nextConnectionString = patch.clearConnectionString
       ? ''
       : patch.connectionString !== undefined && patch.connectionString.trim() !== ''
@@ -837,6 +1131,10 @@ export class DatabaseManager {
         : base.password;
 
     return {
+      id: base.id,
+      name: patch.name !== undefined ? patch.name : base.name,
+      description: patch.description !== undefined ? patch.description : base.description,
+      provider: 'pg',
       enabled: patch.enabled !== undefined ? patch.enabled : base.enabled,
       mode: patch.mode !== undefined ? patch.mode : base.mode,
       connectionString: nextConnectionString,
@@ -853,7 +1151,7 @@ export class DatabaseManager {
     };
   }
 
-  private persistAtomically(validated: DatabasesData): void {
+  private persistAtomically(validated: DatabasesDataV2): void {
     writeJsonFileAtomically(this.filePath, validated);
   }
 
@@ -866,170 +1164,218 @@ export class DatabaseManager {
     return task;
   }
 
-  private applyMssqlSwap(nextData: DatabasesData): void {
-    const nextSqlClient = this.isProviderAllowedByEnv('mssql')
-      ? buildSqlClient(nextData.mssql)
-      : undefined;
-    const prevSqlClient = this.sqlClient;
-    this.sqlClient = nextSqlClient;
-
-    if (prevSqlClient) {
-      void prevSqlClient.close().catch((err: unknown) => {
-        console.error('[SQL] Error closing previous connection pool:', err);
-      });
+  private swapSingleConnection(conn: DatabaseConnectionConfig | undefined, id: string): void {
+    const prev = this.clients.get(id);
+    if (prev) {
+      this.clients.delete(id);
+      this.closeClientAsync(id, prev.client);
     }
 
-    this.warmupSqlClient(nextSqlClient);
-  }
-
-  private applyMongoSwap(nextData: DatabasesData): void {
-    const nextMongoClient = this.isProviderAllowedByEnv('mongo')
-      ? buildMongoClient(nextData.mongo)
-      : undefined;
-    const prevMongoClient = this.mongoClient;
-    this.mongoClient = nextMongoClient;
-
-    if (prevMongoClient) {
-      void prevMongoClient.close().catch((err: unknown) => {
-        console.error('[Mongo] Error closing previous client connection:', err);
-      });
+    if (!conn || !this.isConnectionAllowedByEnv(conn)) {
+      return;
     }
 
-    this.warmupMongoClient(nextMongoClient);
-  }
-
-  private applyPgSwap(nextData: DatabasesData): void {
-    const nextPgClient = this.isProviderAllowedByEnv('pg')
-      ? buildPgClient(nextData.pg)
-      : undefined;
-    const prevPgClient = this.pgClient;
-    this.pgClient = nextPgClient;
-
-    if (prevPgClient) {
-      void prevPgClient.close().catch((err: unknown) => {
-        console.error('[PG] Error closing previous connection pool:', err);
-      });
+    const nextClient = buildClientForConnection(conn);
+    if (nextClient) {
+      const managed: ManagedDbClient = {
+        id: conn.id,
+        name: conn.name,
+        description: conn.description,
+        provider: conn.provider,
+        client: nextClient,
+      };
+      this.clients.set(conn.id, managed);
+      this.warmupManagedClient(managed);
     }
-
-    this.warmupPgClient(nextPgClient);
   }
 
-  reloadFromDisk(targetProvider?: McpProvider): void {
-    const nextData = readDatabasesFile(this.filePath);
+  reloadFromDisk(targetDatabaseId?: string): void {
+    const nextData = readAndMigrateDatabasesFile(this.filePath);
     this.data = nextData;
 
-    if (!targetProvider || targetProvider === 'mssql') {
-      if (this.isProviderAllowedByEnv('mssql')) {
-        this.applyMssqlSwap(nextData);
+    if (targetDatabaseId) {
+      const targetConn = nextData.connections.find((c) => c.id === targetDatabaseId);
+      this.swapSingleConnection(targetConn, targetDatabaseId);
+      return;
+    }
+
+    // Full reconciliation
+    const nextIds = new Set(nextData.connections.map((c) => c.id));
+    for (const existingId of Array.from(this.clients.keys())) {
+      if (!nextIds.has(existingId)) {
+        const prev = this.clients.get(existingId);
+        this.clients.delete(existingId);
+        if (prev) {
+          this.closeClientAsync(existingId, prev.client);
+        }
       }
     }
-    if (!targetProvider || targetProvider === 'mongo') {
-      if (this.isProviderAllowedByEnv('mongo')) {
-        this.applyMongoSwap(nextData);
-      }
-    }
-    if (!targetProvider || targetProvider === 'pg') {
-      if (this.isProviderAllowedByEnv('pg')) {
-        this.applyPgSwap(nextData);
-      }
+
+    for (const conn of nextData.connections) {
+      this.swapSingleConnection(conn, conn.id);
     }
   }
 
-  async updateMssql(patch: MssqlSettingsPatch): Promise<MaskedMssqlConfig> {
+  async createConnection(input: CreateConnectionInput): Promise<MaskedDatabaseConnection> {
     return this.enqueueWrite(() => {
-      const mergedMssql = this.mergeMssql(this.data.mssql, patch);
-      const validated = validateDatabasesData({
-        mssql: mergedMssql,
-        mongo: this.data.mongo,
-        pg: this.data.pg,
-      });
-
-      const nextSqlClient = this.isProviderAllowedByEnv('mssql')
-        ? buildSqlClient(validated.mssql)
-        : undefined;
-      this.persistAtomically(validated);
-
-      const prevSqlClient = this.sqlClient;
-      this.data = validated;
-      this.sqlClient = nextSqlClient;
-
-      if (prevSqlClient) {
-        void prevSqlClient.close().catch((err: unknown) => {
-          console.error('[SQL] Error closing previous connection pool:', err);
-        });
+      const id = input.id.trim();
+      if (this.data.connections.some((c) => c.id === id)) {
+        throw new DatabaseConflictError(`Database connection "${id}" already exists.`);
       }
 
-      this.warmupSqlClient(nextSqlClient);
-      this.notifyChange('mssql');
-      return this.getMaskedConfig().mssql;
+      const parsedConn = DatabaseConnectionSchema.safeParse(input);
+      if (!parsedConn.success) {
+        throw new DatabaseValidationError(
+          `Invalid database connection: ${formatZodIssues(parsedConn.error.issues)}`,
+        );
+      }
+
+      const nextConnections = [...this.data.connections.map(cloneConnection), parsedConn.data];
+      const validated = validateDatabasesDataV2({
+        version: 2,
+        connections: nextConnections,
+      });
+
+      this.persistAtomically(validated);
+      this.data = validated;
+      this.swapSingleConnection(parsedConn.data, parsedConn.data.id);
+      this.notifyChange({
+        databaseId: parsedConn.data.id,
+        provider: parsedConn.data.provider,
+        action: 'created',
+      });
+      return this.maskConnection(parsedConn.data);
     });
   }
 
-  async updateMongo(patch: MongoSettingsPatch): Promise<MaskedMongoConfig> {
+  async updateConnection(
+    id: string,
+    patch: UpdateConnectionPatch,
+  ): Promise<MaskedDatabaseConnection> {
     return this.enqueueWrite(() => {
-      const mergedMongo = this.mergeMongo(this.data.mongo, patch);
-      const validated = validateDatabasesData({
-        mssql: this.data.mssql,
-        mongo: mergedMongo,
-        pg: this.data.pg,
-      });
-
-      const nextMongoClient = this.isProviderAllowedByEnv('mongo')
-        ? buildMongoClient(validated.mongo)
-        : undefined;
-      this.persistAtomically(validated);
-
-      const prevMongoClient = this.mongoClient;
-      this.data = validated;
-      this.mongoClient = nextMongoClient;
-
-      if (prevMongoClient) {
-        void prevMongoClient.close().catch((err: unknown) => {
-          console.error('[Mongo] Error closing previous client connection:', err);
-        });
+      const index = this.data.connections.findIndex((c) => c.id === id);
+      if (index === -1) {
+        throw new DatabaseNotFoundError(`Database connection "${id}" was not found.`);
       }
 
-      this.warmupMongoClient(nextMongoClient);
-      this.notifyChange('mongo');
-      return this.getMaskedConfig().mongo;
+      const existing = this.data.connections[index];
+      if (patch.provider !== undefined && patch.provider !== existing.provider) {
+        throw new DatabaseValidationError(
+          `Cannot change provider of existing connection "${id}" (${existing.provider} -> ${patch.provider}).`,
+        );
+      }
+
+      let mergedRaw: DatabaseConnectionConfig;
+      if (existing.provider === 'mssql') {
+        mergedRaw = this.mergeMssql(existing, patch as MssqlSettingsPatch);
+      } else if (existing.provider === 'mongo') {
+        mergedRaw = this.mergeMongo(existing, patch as MongoSettingsPatch);
+      } else {
+        mergedRaw = this.mergePg(existing, patch as PgSettingsPatch);
+      }
+
+      const parsedConn = DatabaseConnectionSchema.safeParse(mergedRaw);
+      if (!parsedConn.success) {
+        throw new DatabaseValidationError(
+          `Invalid database connection: ${formatZodIssues(parsedConn.error.issues)}`,
+        );
+      }
+
+      const nextConnections = this.data.connections.map(cloneConnection);
+      nextConnections[index] = parsedConn.data;
+      const validated = validateDatabasesDataV2({
+        version: 2,
+        connections: nextConnections,
+      });
+
+      this.persistAtomically(validated);
+      this.data = validated;
+      this.swapSingleConnection(parsedConn.data, parsedConn.data.id);
+      this.notifyChange({
+        databaseId: parsedConn.data.id,
+        provider: parsedConn.data.provider,
+        action: 'updated',
+      });
+      return this.maskConnection(parsedConn.data);
     });
   }
 
-  async updatePg(patch: PgSettingsPatch): Promise<MaskedPgConfig> {
+  async deleteConnection(id: string): Promise<void> {
     return this.enqueueWrite(() => {
-      const mergedPg = this.mergePg(this.data.pg, patch);
-      const validated = validateDatabasesData({
-        mssql: this.data.mssql,
-        mongo: this.data.mongo,
-        pg: mergedPg,
-      });
-
-      const nextPgClient = this.isProviderAllowedByEnv('pg')
-        ? buildPgClient(validated.pg)
-        : undefined;
-      this.persistAtomically(validated);
-
-      const prevPgClient = this.pgClient;
-      this.data = validated;
-      this.pgClient = nextPgClient;
-
-      if (prevPgClient) {
-        void prevPgClient.close().catch((err: unknown) => {
-          console.error('[PG] Error closing previous connection pool:', err);
-        });
+      const index = this.data.connections.findIndex((c) => c.id === id);
+      if (index === -1) {
+        throw new DatabaseNotFoundError(`Database connection "${id}" was not found.`);
       }
 
-      this.warmupPgClient(nextPgClient);
-      this.notifyChange('pg');
-      return this.getMaskedConfig().pg;
+      const removed = this.data.connections[index];
+      const nextConnections = this.data.connections
+        .filter((c) => c.id !== id)
+        .map(cloneConnection);
+      const validated = validateDatabasesDataV2({
+        version: 2,
+        connections: nextConnections,
+      });
+
+      this.persistAtomically(validated);
+      this.data = validated;
+      this.swapSingleConnection(undefined, id);
+      this.notifyChange({
+        databaseId: removed.id,
+        provider: removed.provider,
+        action: 'deleted',
+      });
     });
   }
 
-  async testMssql(patch: MssqlSettingsPatch): Promise<ConnectionTestResult> {
-    let tempClient: SqlServerClient | undefined;
+  async testConnection(
+    input: Record<string, unknown>,
+    existingId?: string,
+  ): Promise<ConnectionTestResult> {
+    let tempClient: AnyDbClient | undefined;
     try {
-      const merged = this.mergeMssql(this.data.mssql, { ...patch, enabled: true });
-      const parsed = MssqlSettingsSchema.safeParse(merged);
+      let candidateRaw: unknown;
+      if (existingId) {
+        const existing = this.data.connections.find((c) => c.id === existingId);
+        if (!existing) {
+          return { ok: false, error: `Database connection "${existingId}" was not found.` };
+        }
+        const rawProvider = typeof input.provider === 'string' ? input.provider : undefined;
+        if (rawProvider && rawProvider !== existing.provider) {
+          return {
+            ok: false,
+            error: `Cannot change provider of existing connection "${existingId}".`,
+          };
+        }
+
+        if (existing.provider === 'mssql') {
+          candidateRaw = this.mergeMssql(existing, {
+            ...(input as MssqlSettingsPatch),
+            enabled: true,
+          });
+        } else if (existing.provider === 'mongo') {
+          candidateRaw = this.mergeMongo(existing, {
+            ...(input as MongoSettingsPatch),
+            enabled: true,
+          });
+        } else {
+          candidateRaw = this.mergePg(existing, {
+            ...(input as PgSettingsPatch),
+            enabled: true,
+          });
+        }
+      } else {
+        candidateRaw = {
+          ...input,
+          id: typeof input.id === 'string' && input.id.trim() ? input.id.trim() : 'test-connection',
+          name:
+            typeof input.name === 'string' && input.name.trim()
+              ? input.name.trim()
+              : 'Test Connection',
+          enabled: true,
+        };
+      }
+
+      const parsed = DatabaseConnectionSchema.safeParse(candidateRaw);
       if (!parsed.success) {
         return {
           ok: false,
@@ -1037,76 +1383,19 @@ export class DatabaseManager {
         };
       }
 
-      tempClient = buildSqlClient(parsed.data);
+      tempClient = buildClientForConnection(parsed.data);
       if (!tempClient) {
-        return { ok: false, error: 'MSSQL client could not be constructed.' };
+        return { ok: false, error: 'Database client could not be constructed.' };
       }
 
-      await tempClient.getPool();
-      return {
-        ok: true,
-        target: tempClient.target,
-      };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      return { ok: false, error: msg };
-    } finally {
-      if (tempClient) {
-        await tempClient.close().catch(() => undefined);
-      }
-    }
-  }
-
-  async testMongo(patch: MongoSettingsPatch): Promise<ConnectionTestResult> {
-    let tempClient: MongoDbClient | undefined;
-    try {
-      const merged = this.mergeMongo(this.data.mongo, { ...patch, enabled: true });
-      const parsed = MongoSettingsSchema.safeParse(merged);
-      if (!parsed.success) {
-        return {
-          ok: false,
-          error: formatZodIssues(parsed.error.issues),
-        };
+      if (parsed.data.provider === 'mssql') {
+        await (tempClient as SqlServerClient).getPool();
+      } else if (parsed.data.provider === 'mongo') {
+        await (tempClient as MongoDbClient).connect();
+      } else {
+        await (tempClient as PostgresClient).connect();
       }
 
-      tempClient = buildMongoClient(parsed.data);
-      if (!tempClient) {
-        return { ok: false, error: 'MongoDB client could not be constructed.' };
-      }
-
-      await tempClient.connect();
-      return {
-        ok: true,
-        target: tempClient.target,
-      };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      return { ok: false, error: msg };
-    } finally {
-      if (tempClient) {
-        await tempClient.close().catch(() => undefined);
-      }
-    }
-  }
-
-  async testPg(patch: PgSettingsPatch): Promise<ConnectionTestResult> {
-    let tempClient: PostgresClient | undefined;
-    try {
-      const merged = this.mergePg(this.data.pg, { ...patch, enabled: true });
-      const parsed = PgSettingsSchema.safeParse(merged);
-      if (!parsed.success) {
-        return {
-          ok: false,
-          error: formatZodIssues(parsed.error.issues),
-        };
-      }
-
-      tempClient = buildPgClient(parsed.data);
-      if (!tempClient) {
-        return { ok: false, error: 'PostgreSQL client could not be constructed.' };
-      }
-
-      await tempClient.connect();
       return {
         ok: true,
         target: tempClient.target,
@@ -1126,23 +1415,103 @@ export function getDefaultDatabasesFilePath(): string {
   return path.resolve(process.cwd(), 'data', 'databases.json');
 }
 
-function readDatabasesFile(filePath: string): DatabasesData {
+function convertV1ToV2(v1: DatabasesDataV1): DatabasesDataV2 {
+  const connections: DatabaseConnectionConfig[] = [];
+  if (v1.mssql) {
+    connections.push({
+      id: 'mssql-default',
+      name: 'SQL Server (Default)',
+      description: '',
+      provider: 'mssql',
+      ...v1.mssql,
+    });
+  }
+  if (v1.mongo) {
+    connections.push({
+      id: 'mongo-default',
+      name: 'MongoDB (Default)',
+      description: '',
+      provider: 'mongo',
+      ...v1.mongo,
+    });
+  }
+  if (v1.pg) {
+    connections.push({
+      id: 'pg-default',
+      name: 'PostgreSQL (Default)',
+      description: '',
+      provider: 'pg',
+      ...v1.pg,
+    });
+  }
+
+  return validateDatabasesDataV2({
+    version: 2,
+    connections,
+  });
+}
+
+export function readAndMigrateDatabasesFile(filePath: string): DatabasesDataV2 {
   const parsedJson = readJsonFileOrThrow(
     filePath,
     'Databases',
     'Copy data/databases.example.json to data/databases.json and configure your databases.',
   );
-  return validateDatabasesData(parsedJson);
+
+  if (
+    parsedJson !== null &&
+    typeof parsedJson === 'object' &&
+    !Array.isArray(parsedJson) &&
+    ('connections' in parsedJson || (parsedJson as { version?: unknown }).version === 2)
+  ) {
+    return validateDatabasesDataV2(parsedJson);
+  }
+
+  // Legacy v1 format: { mssql, mongo, pg }
+  const v1Parsed = DatabasesDataV1Schema.safeParse(parsedJson);
+  if (!v1Parsed.success) {
+    throw new DatabaseValidationError(
+      `Invalid v1 databases configuration: ${formatZodIssues(v1Parsed.error.issues)}`,
+    );
+  }
+
+  const backupPath = path.join(path.dirname(filePath), 'databases.v1.backup.json');
+  try {
+    if (!fs.existsSync(backupPath)) {
+      writeJsonFileAtomically(backupPath, parsedJson);
+      console.log(`[DB] Saved v1 databases backup to "${backupPath}".`);
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn(`[DB] Could not write v1 backup to "${backupPath}" (${msg}).`);
+  }
+
+  const migrated = convertV1ToV2(v1Parsed.data);
+  try {
+    writeJsonFileAtomically(filePath, migrated);
+    console.log(
+      `[DB] Automatically migrated "${filePath}" from v1 to v2 (${migrated.connections.length} connections).`,
+    );
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn(
+      `[DB] Migrated "${filePath}" from v1 to v2 in memory, but could not persist to disk (${msg}).`,
+    );
+  }
+
+  return migrated;
 }
 
 /**
  * Loads and validates data/databases.json synchronously on startup.
+ * Automatically migrates v1 ({ mssql, mongo, pg }) files to v2 ({ version: 2, connections: [...] }).
  * Throws immediately if the file is missing, invalid JSON, or fails validation.
  */
 export function loadDatabaseManager(
   filePath = getDefaultDatabasesFilePath(),
   allowedProviders: Set<McpProvider> | null = null,
+  allowedDatabases: Set<string> | null = null,
 ): DatabaseManager {
-  const validated = readDatabasesFile(filePath);
-  return new DatabaseManager(filePath, validated, allowedProviders);
+  const validated = readAndMigrateDatabasesFile(filePath);
+  return new DatabaseManager(filePath, validated, allowedProviders, allowedDatabases);
 }

@@ -4,7 +4,10 @@ A read-only, multi-database MCP Server (**Microsoft SQL Server**, **MongoDB**, a
 
 ## Key Features
 
-- **Dynamic Database Configuration via `data/databases.json`** (`mssql`, `mongo`, `pg`, or any combination), with live hot-reload and connection testing from `/admin`.
+- **Multiple Named Databases per Provider (`data/databases.json` v2)**: Configure any number of `mssql`, `mongo`, and `pg` connections (e.g. `pg-sales`, `mssql-erp`, `mongo-events`) with automatic v1→v2 migration (`data/databases.v1.backup.json`), live hot-reload, and connection testing from `/admin`.
+- **Database Discovery (`list_databases`) & Optional `databaseId` Parameter**:
+  - `list_databases`: Lists the database connections accessible to the caller (`id`, `name`, `provider`, `description`), optionally filtered by `provider`.
+  - Every provider tool accepts an optional `databaseId` parameter (auto-selected when the caller has access to a single database for that provider).
 - **3 Read-Only MCP Tools for SQL Server (`mssql_*`)**:
   - `mssql_list_tables`: Lists `TABLE_SCHEMA`, `TABLE_NAME`, `TABLE_TYPE` from `INFORMATION_SCHEMA.TABLES` (supports table filtering via `allowedTables` in `data/databases.json`).
   - `mssql_describe_table`: Returns column definitions (`DATA_TYPE`, length, `IS_NULLABLE`, `IS_PRIMARY_KEY`).
@@ -21,10 +24,11 @@ A read-only, multi-database MCP Server (**Microsoft SQL Server**, **MongoDB**, a
   - `pg_list_tables`: Lists `table_schema`, `table_name`, `table_type` from `information_schema.tables` (supports table filtering via `allowedTables` in `data/databases.json`).
   - `pg_describe_table`: Returns column definitions (`data_type`, length, `is_nullable`, `column_default`, `is_primary_key`).
   - `pg_run_select_query`: Allows only `SELECT` / `WITH` queries inside a `BEGIN READ ONLY` transaction with `statement_timeout = 15000`; blocks `;`, SQL comments (`--`, `/* */`), and write/DDL keywords; caps results at **100 rows**.
-- **Dual Authentication via `data/accounts.json`**:
+- **Dual Authentication & Extended Permissions via `data/accounts.json`**:
   - **Self-hosted OAuth 2.1 + PKCE (`S256`)** for Gemini Web App and AI clients supporting MCP Authorization (per-client `approvalPassword`, optional `clientSecret`, and `HMAC-SHA256` tokens).
   - **API Keys (`apiKeys[]`)** verified with `crypto.timingSafeEqual` (convenient for Antigravity, Cursor, VS Code, and `curl` testing), supporting enable/disable and optional expiration.
-- **Built-in Admin Management UI (`/admin`)**: Authenticated via `ADMIN_PASSWORD` in `.env` for managing `data/accounts.json` and `data/databases.json` (including Test Connection and live pool hot-reload).
+  - **Per-Account `allowedDatabases` & `allowedIps`**: Scope each API Key or OAuth Client to specific database IDs (`[]` = all) and IPv4/IPv6/CIDR allowlists (`[]` = any IP, enforced on `/mcp` and `/oauth/token`).
+- **Modular Admin Management UI (`/admin` in `public/admin/`)**: Native ES Modules dark-theme UI with strict CSP (`script-src 'self'; style-src 'self'`), authenticated via `ADMIN_PASSWORD` in `.env` for managing `data/accounts.json`, `data/databases.json` (full CRUD + Test Connection), and 1-hour Redis query logs.
 
 ## Directory Structure
 
@@ -32,28 +36,37 @@ A read-only, multi-database MCP Server (**Microsoft SQL Server**, **MongoDB**, a
 data/
 ├── accounts.example.json    # Tracked template for data/accounts.json
 ├── accounts.json            # Git-ignored runtime API keys & OAuth clients
-├── databases.example.json   # Tracked template for data/databases.json
-├── databases.json           # Git-ignored runtime SQL Server & MongoDB configs
+├── databases.example.json   # Tracked template for data/databases.json (v2)
+├── databases.json           # Git-ignored runtime database connections (v2)
 ├── oauthApprovedPage.html   # External HTML template for /oauth/authorize
-├── adminPage.html           # External HTML template for /admin UI
 ├── landingPage.html         # External HTML template for GET /
 └── notFoundPage.html        # External HTML template for 404 Not Found
 
+public/admin/                # Modular ES Modules Admin UI (strict CSP, zero build step)
+├── index.html
+├── styles.css
+└── js/                      # state.js, api.js, accounts.js, databases.js, logs.js, main.js
+
 src/
-├── index.ts                 # Express entry point, CORS, /health, lifecycle & graceful shutdown
-├── config.ts                # Env validation (Server, OAuth, AdminConfig)
-├── accounts.ts              # Zod-validated AccountStore (data/accounts.json) with atomic writes & reload
-├── admin.ts                 # /admin Management UI & CRUD API routes
+├── index.ts                 # Express entry point, CORS, /health, Redis subscriptions & shutdown
+├── admin.ts                 # /admin Management UI static assets & CRUD API routes
 ├── oauth.ts                 # Self-hosted OAuth 2.1 + PKCE (using data/oauthApprovedPage.html)
-├── redis.ts                 # Optional RedisCoordinator (Pub/Sub reload, DB heartbeats, OAuth codes, metadata cache)
+├── lib/
+│   ├── config.ts            # Env validation (Server, OAuth, AdminConfig, Redis, provider/DB filters)
+│   ├── accounts.ts          # Zod-validated AccountStore (data/accounts.json) with atomic writes & reload
+│   ├── crypto.ts            # Cryptographic & token helpers (scrypt, timingSafeEqual, HS256 JWT, SHA-256)
+│   ├── ipFilter.ts          # IPv4/IPv6 & CIDR allowlist matcher (node:net BlockList)
+│   ├── redis.ts             # Optional RedisCoordinator (Pub/Sub reload, DB heartbeats, cache, logs)
+│   └── utils.ts             # Shared HTML/template, atomic JSON I/O, Zod & HTTP helpers
 ├── db/
-│   ├── index.ts             # Zod-validated DatabaseManager (data/databases.json), hot-reload & connection testing
+│   ├── index.ts             # Zod-validated DatabaseManager (v2 multi-DB + v1->v2 auto-migration)
+│   ├── logger.ts            # executeWithQueryLog wrapper + Redis query log sink
 │   ├── sql.ts               # SQL Server connection pool & read-only client
 │   ├── mongo.ts             # MongoDB connection pool & read-only client
 │   └── pg.ts                # PostgreSQL connection pool & read-only client
 └── mcp/
-    ├── index.ts             # /mcp routes, Bearer/OAuth middleware, McpServer factory
-    ├── context.ts           # AsyncLocalStorage request context & audit logging
+    ├── index.ts             # /mcp routes, Bearer/OAuth/IP middleware, list_databases & McpServer factory
+    ├── context.ts           # AsyncLocalStorage request context, databaseId resolution & audit logging
     ├── mssql.ts             # Registers mssql_* tools
     ├── mongodb.ts           # Registers mongo_* tools
     └── pg.ts                # Registers pg_* tools
@@ -73,7 +86,7 @@ cp data/accounts.example.json data/accounts.json
 cp data/databases.example.json data/databases.json
 ```
 
-> **Important:** The server fails fast on startup if `data/accounts.json`, `data/databases.json`, `data/oauthApprovedPage.html`, or `data/adminPage.html` (when `/admin` is enabled) is missing or invalid.
+> **Important:** The server fails fast on startup if `data/accounts.json`, `data/databases.json`, `data/oauthApprovedPage.html`, or `public/admin/index.html` (when `/admin` is enabled) is missing or invalid.
 
 Generate random secrets for `OAUTH_TOKEN_SECRET` and API keys / client secrets:
 
@@ -94,6 +107,7 @@ Key environment variables in `.env`:
 | `ADMIN_PASSWORD` | When `ADMIN_UI_ENABLED=true` | Password required to sign in to the `/admin` Management UI |
 | `MCP_ENABLED` | No | Set `false` on an admin-only container to disable `/mcp` and `/oauth/*` routes (default: `true`) |
 | `MCP_ALLOWED_PROVIDERS` | No | Comma-separated provider force-flag (`mssql`, `mongo`, `pg`, or `none`). Leave unset to use `data/databases.json` directly |
+| `MCP_ALLOWED_DATABASES` | No | Optional comma-separated allowlist of database `id`s this container is allowed to load (or `none`) |
 | `REDIS_URL` | No | Optional Redis URL for multi-container Pub/Sub reload, live DB heartbeats, shared OAuth codes, and metadata cache |
 | `REDIS_PREFIX` | No | Redis key/channel prefix (default: `hn-mcp-db`) |
 | `REDIS_CACHE_TTL_SECONDS` | No | Metadata cache TTL in seconds (`0` disables cache, default: `60`) |
@@ -102,20 +116,23 @@ Key environment variables in `.env`:
 
 API keys and OAuth clients are stored in `data/accounts.json` (git-ignored):
 
-- **`apiKeys[]`**: `{ id, name, key, enabled, expiresAt }`
-- **`oauthClients[]`**: `{ clientId, clientSecret, name, approvalPassword, enabled, redirectUris, scopes }`
+- **`apiKeys[]`**: `{ id, name, key, enabled, expiresAt, allowedDatabases, allowedIps }`
+- **`oauthClients[]`**: `{ clientId, clientSecret, name, approvalPassword, enabled, redirectUris, scopes, allowedDatabases, allowedIps }`
   - Leave `clientSecret: null` for public PKCE clients, or set a string for confidential clients.
   - Each OAuth client has its own `approvalPassword` entered on `/oauth/authorize` (`data/oauthApprovedPage.html`).
+  - Leave `allowedDatabases: []` to allow all enabled databases, or list specific connection IDs.
+  - Leave `allowedIps: []` to allow any IP, or specify IPv4/IPv6 addresses/CIDRs (enforced on `/mcp` and `/oauth/token`).
   - You can manage all accounts and database configs live (without restarting the server) at `http://127.0.0.1:3100/admin` (or `https://mcp.example.com/admin`).
 
-### Databases File (`data/databases.json`)
+### Databases File (`data/databases.json` v2)
 
-SQL Server, MongoDB, and PostgreSQL connections are stored in `data/databases.json` (git-ignored):
+SQL Server, MongoDB, and PostgreSQL connections are stored in `data/databases.json` as `{ "version": 2, "connections": [...] }` (existing v1 files are automatically backed up to `data/databases.v1.backup.json` and migrated on startup):
 
-- **`mssql`**: `{ enabled, mode: "connectionString" | "params", connectionString, host, port, user, password, database, encrypt, trustServerCertificate, allowedTables }`
-- **`mongo`**: `{ enabled, mode: "uri" | "params", uri, host, port, user, password, database, authSource, allowedCollections }`
-- **`pg`**: `{ enabled, mode: "connectionString" | "params", connectionString, host, port, user, password, database, ssl, rejectUnauthorized, allowedTables }`
-- Use the **Databases** tab in `/admin` to test connections (`POST /admin/api/databases/*/test`) and save changes with instant pool hot-reload.
+- **Common fields**: `{ id, name, description, provider: "mssql" | "mongo" | "pg", enabled, ... }`
+- **`mssql`**: `{ mode: "connectionString" | "params", connectionString, host, port, user, password, database, encrypt, trustServerCertificate, allowedTables }`
+- **`mongo`**: `{ mode: "uri" | "params", uri, host, port, user, password, database, authSource, allowedCollections }`
+- **`pg`**: `{ mode: "connectionString" | "params", connectionString, host, port, user, password, database, ssl, rejectUnauthorized, allowedTables }`
+- Use the **Databases** tab in `/admin` (`POST /admin/api/databases`, `PUT /admin/api/databases/:id`, `POST /admin/api/databases/:id/test`, `DELETE /admin/api/databases/:id`) to test connections and save changes with instant pool hot-reload.
 
 ---
 

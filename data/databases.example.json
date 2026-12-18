@@ -1,40 +1,55 @@
 {
-  "mssql": {
-    "enabled": true,
-    "mode": "connectionString",
-    "connectionString": "Server=127.0.0.1,1433;Database=master;User Id=sa;Password=change_me;Encrypt=false;TrustServerCertificate=true;",
-    "host": "127.0.0.1",
-    "port": 1433,
-    "user": "sa",
-    "password": "",
-    "database": "master",
-    "encrypt": false,
-    "trustServerCertificate": true,
-    "allowedTables": []
-  },
-  "mongo": {
-    "enabled": false,
-    "mode": "uri",
-    "uri": "mongodb://127.0.0.1:27017/mydb",
-    "host": "127.0.0.1",
-    "port": 27017,
-    "user": "",
-    "password": "",
-    "database": "mydb",
-    "authSource": "admin",
-    "allowedCollections": []
-  },
-  "pg": {
-    "enabled": false,
-    "mode": "connectionString",
-    "connectionString": "postgresql://postgres:change_me@127.0.0.1:5432/postgres",
-    "host": "127.0.0.1",
-    "port": 5432,
-    "user": "postgres",
-    "password": "",
-    "database": "postgres",
-    "ssl": false,
-    "rejectUnauthorized": false,
-    "allowedTables": []
-  }
+  "version": 2,
+  "connections": [
+    {
+      "id": "mssql-default",
+      "name": "SQL Server (Default)",
+      "description": "Primary Microsoft SQL Server read-only database",
+      "provider": "mssql",
+      "enabled": true,
+      "mode": "connectionString",
+      "connectionString": "Server=127.0.0.1,1433;Database=master;User Id=sa;Password=change_me;Encrypt=false;TrustServerCertificate=true;",
+      "host": "127.0.0.1",
+      "port": 1433,
+      "user": "sa",
+      "password": "",
+      "database": "master",
+      "encrypt": false,
+      "trustServerCertificate": true,
+      "allowedTables": []
+    },
+    {
+      "id": "mongo-default",
+      "name": "MongoDB (Default)",
+      "description": "Primary MongoDB read-only database",
+      "provider": "mongo",
+      "enabled": false,
+      "mode": "uri",
+      "uri": "mongodb://127.0.0.1:27017/mydb",
+      "host": "127.0.0.1",
+      "port": 27017,
+      "user": "",
+      "password": "",
+      "database": "mydb",
+      "authSource": "admin",
+      "allowedCollections": []
+    },
+    {
+      "id": "pg-default",
+      "name": "PostgreSQL (Default)",
+      "description": "Primary PostgreSQL read-only database",
+      "provider": "pg",
+      "enabled": false,
+      "mode": "connectionString",
+      "connectionString": "postgresql://postgres:change_me@127.0.0.1:5432/postgres",
+      "host": "127.0.0.1",
+      "port": 5432,
+      "user": "postgres",
+      "password": "",
+      "database": "postgres",
+      "ssl": false,
+      "rejectUnauthorized": false,
+      "allowedTables": []
+    }
+  ]
 }

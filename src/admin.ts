@@ -1,12 +1,16 @@
 import path from 'node:path';
-import type { Express, Request, Response, RequestHandler } from 'express';
+import express, { type Express, type Request, type Response, type RequestHandler } from 'express';
 import {
+  DatabaseConflictError,
+  DatabaseNotFoundError,
   DatabaseValidationError,
+  type CreateConnectionInput,
   type DatabaseManager,
   type McpProvider,
   type MongoSettingsPatch,
   type MssqlSettingsPatch,
   type PgSettingsPatch,
+  type UpdateConnectionPatch,
 } from './db/index.js';
 import {
   AccountConflictError,
@@ -51,10 +55,8 @@ interface FailedLoginRecord {
   resetAt: number;
 }
 
-export function loadAdminPageTemplate(
-  filePath = path.resolve(process.cwd(), 'data', 'adminPage.html'),
-): string {
-  return loadTextFileOrThrow(filePath, `Admin page HTML template not found at "${filePath}".`);
+export function getDefaultAdminUiDir(): string {
+  return path.resolve(process.cwd(), 'public', 'admin');
 }
 
 function parseCookies(cookieHeader: string | undefined): Record<string, string> {
@@ -142,11 +144,11 @@ function handleAdminError(res: Response, error: unknown): void {
     res.status(400).json({ error: error.message });
     return;
   }
-  if (error instanceof AccountConflictError) {
+  if (error instanceof AccountConflictError || error instanceof DatabaseConflictError) {
     res.status(409).json({ error: error.message });
     return;
   }
-  if (error instanceof AccountNotFoundError) {
+  if (error instanceof AccountNotFoundError || error instanceof DatabaseNotFoundError) {
     res.status(404).json({ error: error.message });
     return;
   }
@@ -154,10 +156,20 @@ function handleAdminError(res: Response, error: unknown): void {
   res.status(500).json({ error: 'Internal server error in admin API.' });
 }
 
+function parseProvider(raw: unknown): McpProvider | undefined {
+  const val = asOptionalString(raw)?.trim().toLowerCase();
+  if (val === 'mssql' || val === 'mongo' || val === 'pg') {
+    return val;
+  }
+  return undefined;
+}
+
 function parseMssqlPatch(body: Record<string, unknown>): MssqlSettingsPatch {
   const modeRaw = asOptionalString(body.mode);
   const mode = modeRaw === 'connectionString' || modeRaw === 'params' ? modeRaw : undefined;
   return {
+    name: asOptionalString(body.name),
+    description: asOptionalString(body.description),
     enabled: asOptionalBoolean(body.enabled),
     mode,
     connectionString: asOptionalString(body.connectionString),
@@ -178,6 +190,8 @@ function parseMongoPatch(body: Record<string, unknown>): MongoSettingsPatch {
   const modeRaw = asOptionalString(body.mode);
   const mode = modeRaw === 'uri' || modeRaw === 'params' ? modeRaw : undefined;
   return {
+    name: asOptionalString(body.name),
+    description: asOptionalString(body.description),
     enabled: asOptionalBoolean(body.enabled),
     mode,
     uri: asOptionalString(body.uri),
@@ -197,6 +211,8 @@ function parsePgPatch(body: Record<string, unknown>): PgSettingsPatch {
   const modeRaw = asOptionalString(body.mode);
   const mode = modeRaw === 'connectionString' || modeRaw === 'params' ? modeRaw : undefined;
   return {
+    name: asOptionalString(body.name),
+    description: asOptionalString(body.description),
     enabled: asOptionalBoolean(body.enabled),
     mode,
     connectionString: asOptionalString(body.connectionString),
@@ -213,12 +229,106 @@ function parsePgPatch(body: Record<string, unknown>): PgSettingsPatch {
   };
 }
 
+function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function parseCreateConnectionBody(body: Record<string, unknown>): CreateConnectionInput {
+  const id = asOptionalString(body.id)?.trim();
+  const name = asOptionalString(body.name)?.trim();
+  const provider = parseProvider(body.provider);
+  if (!id || !name || !provider) {
+    throw new DatabaseValidationError(
+      'Parameters "id", "name", and valid "provider" (mssql | mongo | pg) are required.',
+    );
+  }
+
+  if (provider === 'mssql') {
+    return {
+      id,
+      name,
+      provider,
+      ...(stripUndefined(parseMssqlPatch(body) as Record<string, unknown>) as MssqlSettingsPatch),
+    };
+  }
+  if (provider === 'mongo') {
+    return {
+      id,
+      name,
+      provider,
+      ...(stripUndefined(parseMongoPatch(body) as Record<string, unknown>) as MongoSettingsPatch),
+    };
+  }
+  return {
+    id,
+    name,
+    provider,
+    ...(stripUndefined(parsePgPatch(body) as Record<string, unknown>) as PgSettingsPatch),
+  };
+}
+
+function parseUpdateConnectionBody(
+  body: Record<string, unknown>,
+  providerHint?: McpProvider,
+): UpdateConnectionPatch {
+  const provider = parseProvider(body.provider) ?? providerHint;
+  if (provider === 'mssql') {
+    return {
+      ...(body.provider !== undefined ? { provider: 'mssql' as const } : {}),
+      ...(stripUndefined(parseMssqlPatch(body) as Record<string, unknown>) as MssqlSettingsPatch),
+    };
+  }
+  if (provider === 'mongo') {
+    return {
+      ...(body.provider !== undefined ? { provider: 'mongo' as const } : {}),
+      ...(stripUndefined(parseMongoPatch(body) as Record<string, unknown>) as MongoSettingsPatch),
+    };
+  }
+  if (provider === 'pg') {
+    return {
+      ...(body.provider !== undefined ? { provider: 'pg' as const } : {}),
+      ...(stripUndefined(parsePgPatch(body) as Record<string, unknown>) as PgSettingsPatch),
+    };
+  }
+
+  throw new DatabaseValidationError('Invalid or unknown database provider.');
+}
+
+function parseTestConnectionBody(
+  body: Record<string, unknown>,
+  providerHint?: McpProvider,
+): Record<string, unknown> {
+  const provider = parseProvider(body.provider) ?? providerHint;
+  if (!provider) {
+    throw new DatabaseValidationError(
+      'Parameter "provider" (mssql | mongo | pg) is required to test a connection.',
+    );
+  }
+  const baseFields = {
+    ...(asOptionalString(body.id) ? { id: asOptionalString(body.id) } : {}),
+    provider,
+  };
+  if (provider === 'mssql') {
+    return { ...baseFields, ...stripUndefined(parseMssqlPatch(body) as Record<string, unknown>) };
+  }
+  if (provider === 'mongo') {
+    return { ...baseFields, ...stripUndefined(parseMongoPatch(body) as Record<string, unknown>) };
+  }
+  return { ...baseFields, ...stripUndefined(parsePgPatch(body) as Record<string, unknown>) };
+}
+
 export function registerAdminRoutes(
   app: Express,
   config: AppConfig,
   accountStore: AccountStore,
   databaseManager: DatabaseManager,
-  adminPageTemplate?: string,
+  adminUiDir?: string,
   redis?: RedisCoordinator,
 ): void {
   if (!config.admin.enabled || !config.admin.password) {
@@ -228,7 +338,12 @@ export function registerAdminRoutes(
   const adminPassword = config.admin.password;
   const tokenSecret = config.oauth.tokenSecret;
   const isHttps = config.publicUrl.startsWith('https://');
-  const template = adminPageTemplate ?? loadAdminPageTemplate();
+  const uiDir = adminUiDir ?? getDefaultAdminUiDir();
+  const indexHtmlPath = path.join(uiDir, 'index.html');
+  const adminIndexHtml = loadTextFileOrThrow(
+    indexHtmlPath,
+    `Admin UI index.html not found at "${indexHtmlPath}".`,
+  );
 
   const failedLogins = new Map<string, FailedLoginRecord>();
 
@@ -267,14 +382,24 @@ export function registerAdminRoutes(
     next();
   };
 
-  // 1. Admin Management UI HTML page
+  // 1. Admin Management UI static assets & HTML shell (strict CSP: zero inline scripts/styles)
+  app.use(
+    '/admin/assets',
+    express.static(uiDir, {
+      index: false,
+      setHeaders: (res) => {
+        res.setHeader('Cache-Control', 'no-cache');
+      },
+    }),
+  );
+
   app.get('/admin', (_req: Request, res: Response) => {
     setNoStoreHeaders(res);
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'",
+      "default-src 'self'; style-src 'self'; script-src 'self'",
     );
-    res.status(200).type('html').send(template);
+    res.status(200).type('html').send(adminIndexHtml);
   });
 
   // 2. Admin login (rate-limited per IP; stores session in Redis when enabled)
@@ -362,8 +487,7 @@ export function registerAdminRoutes(
 
       if (redis) {
         await redis.publishReload({ scope: 'accounts' });
-        const providers: McpProvider[] = ['mssql', 'mongo', 'pg'];
-        await Promise.all(providers.map((p) => redis.invalidateProviderCache(p)));
+        await redis.invalidateAllDatabaseCaches();
         await redis.publishReload({ scope: 'databases' });
       }
 
@@ -373,7 +497,9 @@ export function registerAdminRoutes(
         error instanceof AccountValidationError ||
         error instanceof AccountConflictError ||
         error instanceof AccountNotFoundError ||
-        error instanceof DatabaseValidationError
+        error instanceof DatabaseValidationError ||
+        error instanceof DatabaseConflictError ||
+        error instanceof DatabaseNotFoundError
       ) {
         handleAdminError(res, error);
         return;
@@ -399,6 +525,8 @@ export function registerAdminRoutes(
         key: asOptionalString(body.key),
         enabled: asOptionalBoolean(body.enabled),
         expiresAt: asOptionalNullableString(body.expiresAt),
+        allowedDatabases: asOptionalStringArray(body.allowedDatabases),
+        allowedIps: asOptionalStringArray(body.allowedIps),
       });
       res.status(201).json({ account });
     } catch (error) {
@@ -415,6 +543,8 @@ export function registerAdminRoutes(
         rotateKey: asOptionalBoolean(body.rotateKey),
         enabled: asOptionalBoolean(body.enabled),
         expiresAt: asOptionalNullableString(body.expiresAt),
+        allowedDatabases: asOptionalStringArray(body.allowedDatabases),
+        allowedIps: asOptionalStringArray(body.allowedIps),
       });
       res.status(200).json(result);
     } catch (error) {
@@ -453,6 +583,8 @@ export function registerAdminRoutes(
         enabled: asOptionalBoolean(body.enabled),
         redirectUris: asOptionalStringArray(body.redirectUris),
         scopes: asOptionalStringArray(body.scopes),
+        allowedDatabases: asOptionalStringArray(body.allowedDatabases),
+        allowedIps: asOptionalStringArray(body.allowedIps),
       });
       const { approvalPassword: _hashedApprovalPassword, ...safeClient } = client;
       res.status(201).json({ client: safeClient });
@@ -475,6 +607,8 @@ export function registerAdminRoutes(
           enabled: asOptionalBoolean(body.enabled),
           redirectUris: asOptionalStringArray(body.redirectUris),
           scopes: asOptionalStringArray(body.scopes),
+          allowedDatabases: asOptionalStringArray(body.allowedDatabases),
+          allowedIps: asOptionalStringArray(body.allowedIps),
         });
         res.status(200).json(result);
       } catch (error) {
@@ -496,19 +630,18 @@ export function registerAdminRoutes(
     },
   );
 
-  // 7. Database Configurations (MSSQL, MongoDB & PostgreSQL) with hot-reload and connection test
+  // 7. Database Connections CRUD (v2 multi-database) with hot-reload & connection test
   app.get('/admin/api/databases', requireAdminSession, async (_req: Request, res: Response) => {
     const masked = databaseManager.getMaskedConfig();
     if (redis) {
-      const providers: McpProvider[] = ['mssql', 'mongo', 'pg'];
       await Promise.all(
-        providers.map(async (provider) => {
-          if (databaseManager.isProviderAllowedByEnv(provider)) {
+        masked.connections.map(async (conn) => {
+          if (conn.envAllowed) {
             return;
           }
-          const remote = await redis.getDbStatus(provider);
+          const remote = await redis.getDbStatus(conn.id);
           if (remote) {
-            masked[provider].status = {
+            conn.status = {
               connected: remote.connected,
               target: remote.target,
             };
@@ -519,63 +652,71 @@ export function registerAdminRoutes(
     res.status(200).json(masked);
   });
 
-  app.put('/admin/api/databases/mssql', requireAdminSession, async (req: Request, res: Response) => {
+  app.post('/admin/api/databases', requireAdminSession, async (req: Request, res: Response) => {
     try {
       const body = (req.body ?? {}) as Record<string, unknown>;
-      const mssql = await databaseManager.updateMssql(parseMssqlPatch(body));
-      res.status(200).json({ mssql });
+      const input = parseCreateConnectionBody(body);
+      const connection = await databaseManager.createConnection(input);
+      res.status(201).json({ connection });
     } catch (error) {
       handleAdminError(res, error);
     }
   });
 
-  app.put('/admin/api/databases/mongo', requireAdminSession, async (req: Request, res: Response) => {
+  app.put('/admin/api/databases/:id', requireAdminSession, async (req: Request, res: Response) => {
     try {
+      const id = String(req.params.id);
+      const existing = databaseManager
+        .getMaskedConfig()
+        .connections.find((c) => c.id === id);
       const body = (req.body ?? {}) as Record<string, unknown>;
-      const mongo = await databaseManager.updateMongo(parseMongoPatch(body));
-      res.status(200).json({ mongo });
+      const patch = parseUpdateConnectionBody(body, existing?.provider);
+      const connection = await databaseManager.updateConnection(id, patch);
+      res.status(200).json({ connection });
     } catch (error) {
       handleAdminError(res, error);
     }
   });
 
-  app.put('/admin/api/databases/pg', requireAdminSession, async (req: Request, res: Response) => {
+  app.delete('/admin/api/databases/:id', requireAdminSession, async (req: Request, res: Response) => {
+    try {
+      await databaseManager.deleteConnection(String(req.params.id));
+      res.status(204).end();
+    } catch (error) {
+      handleAdminError(res, error);
+    }
+  });
+
+  app.post('/admin/api/databases/test', requireAdminSession, async (req: Request, res: Response) => {
     try {
       const body = (req.body ?? {}) as Record<string, unknown>;
-      const pg = await databaseManager.updatePg(parsePgPatch(body));
-      res.status(200).json({ pg });
+      const payload = parseTestConnectionBody(body);
+      const result = await databaseManager.testConnection(payload);
+      res.status(200).json(result);
     } catch (error) {
       handleAdminError(res, error);
     }
   });
 
   app.post(
-    '/admin/api/databases/mssql/test',
+    '/admin/api/databases/:id/test',
     requireAdminSession,
     async (req: Request, res: Response) => {
-      const body = (req.body ?? {}) as Record<string, unknown>;
-      const result = await databaseManager.testMssql(parseMssqlPatch(body));
-      res.status(200).json(result);
-    },
-  );
-
-  app.post(
-    '/admin/api/databases/mongo/test',
-    requireAdminSession,
-    async (req: Request, res: Response) => {
-      const body = (req.body ?? {}) as Record<string, unknown>;
-      const result = await databaseManager.testMongo(parseMongoPatch(body));
-      res.status(200).json(result);
-    },
-  );
-
-  app.post(
-    '/admin/api/databases/pg/test',
-    requireAdminSession,
-    async (req: Request, res: Response) => {
-      const body = (req.body ?? {}) as Record<string, unknown>;
-      const result = await databaseManager.testPg(parsePgPatch(body));
-      res.status(200).json(result);
+      try {
+        const id = String(req.params.id);
+        const existing = databaseManager
+          .getMaskedConfig()
+          .connections.find((c) => c.id === id);
+        if (!existing) {
+          throw new DatabaseNotFoundError(`Database connection "${id}" was not found.`);
+        }
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const payload = parseTestConnectionBody(body, existing.provider);
+        const result = await databaseManager.testConnection(payload, id);
+        res.status(200).json(result);
+      } catch (error) {
+        handleAdminError(res, error);
+      }
     },
   );
 
@@ -597,6 +738,8 @@ export function registerAdminRoutes(
         ? rawProvider
         : undefined;
 
+    const databaseId = asOptionalString(req.query.databaseId)?.trim() || undefined;
+
     const rawStatus = asOptionalString(req.query.status)?.trim().toLowerCase();
     const status: 'ok' | 'error' | undefined =
       rawStatus === 'ok' || rawStatus === 'error' ? rawStatus : undefined;
@@ -607,6 +750,7 @@ export function registerAdminRoutes(
 
     const logs = await redis.getQueryLogs({
       provider,
+      databaseId,
       status,
       accountId,
       limit,
