@@ -1,15 +1,5 @@
-import crypto from 'node:crypto';
-import fs from 'node:fs';
 import path from 'node:path';
 import type { Express, Request, Response, RequestHandler } from 'express';
-import {
-  AccountConflictError,
-  AccountNotFoundError,
-  AccountValidationError,
-  timingSafeEqualString,
-  type AccountStore,
-} from './accounts.js';
-import type { AppConfig } from './config.js';
 import {
   DatabaseValidationError,
   type DatabaseManager,
@@ -18,7 +8,30 @@ import {
   type MssqlSettingsPatch,
   type PgSettingsPatch,
 } from './db/index.js';
-import { QUERY_LOG_TTL_SECONDS, type RedisCoordinator } from './redis.js';
+import {
+  AccountConflictError,
+  AccountNotFoundError,
+  AccountValidationError,
+  type AccountStore,
+} from './lib/accounts.js';
+import type { AppConfig } from './lib/config.js';
+import {
+  generateUuid,
+  signHs256Jwt,
+  timingSafeEqualString,
+  verifyHs256Jwt,
+} from './lib/crypto.js';
+import { QUERY_LOG_TTL_SECONDS, type RedisCoordinator } from './lib/redis.js';
+import {
+  asOptionalBoolean,
+  asOptionalNullableString,
+  asOptionalNumber,
+  asOptionalString,
+  asOptionalStringArray,
+  getClientIp,
+  loadTextFileOrThrow,
+  setNoStoreHeaders,
+} from './lib/utils.js';
 
 const ADMIN_SESSION_COOKIE = 'hn_mcp_admin_session';
 const ADMIN_SESSION_TTL_SECONDS = 4 * 3600; // 4 hours
@@ -38,23 +51,10 @@ interface FailedLoginRecord {
   resetAt: number;
 }
 
-const SESSION_HEADER_B64 = Buffer.from(
-  JSON.stringify({ alg: 'HS256', typ: 'JWT' }),
-  'utf8',
-).toString('base64url');
-
 export function loadAdminPageTemplate(
   filePath = path.resolve(process.cwd(), 'data', 'adminPage.html'),
 ): string {
-  if (!fs.existsSync(filePath)) {
-    throw new Error(`Admin page HTML template not found at "${filePath}".`);
-  }
-  return fs.readFileSync(filePath, 'utf8');
-}
-
-function setNoStoreHeaders(res: Response): void {
-  res.setHeader('Cache-Control', 'no-store');
-  res.setHeader('Pragma', 'no-cache');
+  return loadTextFileOrThrow(filePath, `Admin page HTML template not found at "${filePath}".`);
 }
 
 function parseCookies(cookieHeader: string | undefined): Record<string, string> {
@@ -90,73 +90,37 @@ function signAdminSession(tokenSecret: string): { token: string; payload: AdminS
     sub: 'admin',
     iat: nowSeconds,
     exp: nowSeconds + ADMIN_SESSION_TTL_SECONDS,
-    jti: crypto.randomUUID(),
+    jti: generateUuid(),
   };
 
-  const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
-  const signingInput = `${SESSION_HEADER_B64}.${payloadB64}`;
-  const signature = crypto
-    .createHmac('sha256', tokenSecret)
-    .update(signingInput, 'utf8')
-    .digest('base64url');
   return {
-    token: `${signingInput}.${signature}`,
+    token: signHs256Jwt(payload, tokenSecret),
     payload,
   };
 }
 
 function verifyAdminSession(token: string, tokenSecret: string): AdminSessionPayload | null {
-  const parts = token.split('.');
-  if (parts.length !== 3) {
+  const payload = verifyHs256Jwt<Partial<AdminSessionPayload>>(token, tokenSecret);
+  if (!payload) {
     return null;
   }
 
-  const [headerB64, payloadB64, signatureB64] = parts;
-  if (!headerB64 || !payloadB64 || !signatureB64) {
+  if (
+    payload.type !== 'admin_session' ||
+    payload.sub !== 'admin' ||
+    typeof payload.iat !== 'number' ||
+    typeof payload.exp !== 'number' ||
+    typeof payload.jti !== 'string'
+  ) {
     return null;
   }
 
-  const signingInput = `${headerB64}.${payloadB64}`;
-  const expectedSig = crypto
-    .createHmac('sha256', tokenSecret)
-    .update(signingInput, 'utf8')
-    .digest('base64url');
-
-  if (!timingSafeEqualString(signatureB64, expectedSig)) {
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  if (payload.exp <= nowSeconds) {
     return null;
   }
 
-  try {
-    const header = JSON.parse(
-      Buffer.from(headerB64, 'base64url').toString('utf8'),
-    ) as { alg?: unknown };
-    if (header.alg !== 'HS256') {
-      return null;
-    }
-
-    const payload = JSON.parse(
-      Buffer.from(payloadB64, 'base64url').toString('utf8'),
-    ) as Partial<AdminSessionPayload>;
-
-    if (
-      payload.type !== 'admin_session' ||
-      payload.sub !== 'admin' ||
-      typeof payload.iat !== 'number' ||
-      typeof payload.exp !== 'number' ||
-      typeof payload.jti !== 'string'
-    ) {
-      return null;
-    }
-
-    const nowSeconds = Math.floor(Date.now() / 1000);
-    if (payload.exp <= nowSeconds) {
-      return null;
-    }
-
-    return payload as AdminSessionPayload;
-  } catch {
-    return null;
-  }
+  return payload as AdminSessionPayload;
 }
 
 function buildSessionCookie(value: string, maxAgeSeconds: number, isHttps: boolean): string {
@@ -188,41 +152,6 @@ function handleAdminError(res: Response, error: unknown): void {
   }
   console.error('[Admin API Error]', error);
   res.status(500).json({ error: 'Internal server error in admin API.' });
-}
-
-function asOptionalString(value: unknown): string | undefined {
-  return typeof value === 'string' ? value : undefined;
-}
-
-function asOptionalNullableString(value: unknown): string | null | undefined {
-  if (value === null) {
-    return null;
-  }
-  return typeof value === 'string' ? value : undefined;
-}
-
-function asOptionalBoolean(value: unknown): boolean | undefined {
-  return typeof value === 'boolean' ? value : undefined;
-}
-
-function asOptionalNumber(value: unknown): number | undefined {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return value;
-  }
-  if (typeof value === 'string' && value.trim() !== '') {
-    const parsed = Number.parseInt(value.trim(), 10);
-    if (Number.isFinite(parsed)) {
-      return parsed;
-    }
-  }
-  return undefined;
-}
-
-function asOptionalStringArray(value: unknown): string[] | undefined {
-  if (!Array.isArray(value)) {
-    return undefined;
-  }
-  return value.filter((item): item is string => typeof item === 'string');
 }
 
 function parseMssqlPatch(body: Record<string, unknown>): MssqlSettingsPatch {
@@ -354,7 +283,7 @@ export function registerAdminRoutes(
     const nowMs = Date.now();
     pruneRateLimits(nowMs);
 
-    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const clientIp = getClientIp(req);
     const record = failedLogins.get(clientIp);
     if (record && record.count >= MAX_FAILED_ATTEMPTS && record.resetAt > nowMs) {
       const retryAfterSeconds = Math.max(1, Math.ceil((record.resetAt - nowMs) / 1000));

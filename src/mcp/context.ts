@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Request } from 'express';
+import { getClientIp } from '../lib/utils.js';
 
 export interface McpAuthInfo {
   authType: 'api_key' | 'oauth';
@@ -24,7 +25,7 @@ export function extractMcpRequestContext(req: Request, authInfo: McpAuthInfo): M
     : rawForwardedFor?.trim() || undefined;
 
   return {
-    ip: req.ip || req.socket.remoteAddress || 'unknown',
+    ip: getClientIp(req),
     forwardedFor,
     userAgent: req.get('user-agent') || 'unknown',
     origin: req.get('origin') || undefined,

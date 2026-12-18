@@ -1,48 +1,28 @@
-import fs from 'node:fs';
 import type http from 'node:http';
 import path from 'node:path';
 import express, { type Request, type Response, type NextFunction } from 'express';
-import { loadAccountStore } from './accounts.js';
 import { registerAdminRoutes } from './admin.js';
-import { loadConfig } from './config.js';
 import { loadDatabaseManager, type McpProvider } from './db/index.js';
 import { setQueryLogSink } from './db/logger.js';
+import { loadAccountStore } from './lib/accounts.js';
+import { loadConfig } from './lib/config.js';
+import { createRedisCoordinator } from './lib/redis.js';
+import { escapeHtml, loadTextFileOrThrow, replaceTemplateToken } from './lib/utils.js';
 import { registerMcpRoutes } from './mcp/index.js';
 import { registerOAuthRoutes } from './oauth.js';
-import { createRedisCoordinator } from './redis.js';
 
 const config = loadConfig();
 const accountStore = loadAccountStore();
 const databaseManager = loadDatabaseManager(undefined, config.allowedProviders);
 const redis = config.redis ? createRedisCoordinator(config.redis) : undefined;
 
-function loadHtmlTemplate(filePath: string, label: string): string {
-  if (!fs.existsSync(filePath)) {
-    throw new Error(`${label} HTML template not found at "${filePath}".`);
-  }
-  return fs.readFileSync(filePath, 'utf8');
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
-}
-
-function replaceToken(template: string, token: string, value: string): string {
-  return template.split(token).join(value);
-}
-
-const landingPageTemplate = loadHtmlTemplate(
+const landingPageTemplate = loadTextFileOrThrow(
   path.resolve(process.cwd(), 'data', 'landingPage.html'),
-  'Landing page',
+  `Landing page HTML template not found at "${path.resolve(process.cwd(), 'data', 'landingPage.html')}".`,
 );
-const notFoundPageTemplate = loadHtmlTemplate(
+const notFoundPageTemplate = loadTextFileOrThrow(
   path.resolve(process.cwd(), 'data', 'notFoundPage.html'),
-  'Not-found page',
+  `Not-found page HTML template not found at "${path.resolve(process.cwd(), 'data', 'notFoundPage.html')}".`,
 );
 
 const ALL_PROVIDERS: readonly McpProvider[] = ['mssql', 'mongo', 'pg'];
@@ -174,11 +154,11 @@ app.get('/', (_req: Request, res: Response) => {
     : '';
 
   let html = landingPageTemplate;
-  html = replaceToken(html, '{{PUBLIC_URL}}', escapeHtml(config.publicUrl));
-  html = replaceToken(html, '{{MCP_ENDPOINT}}', escapeHtml(mcpEndpoint));
-  html = replaceToken(html, '{{PROVIDERS_BADGES}}', providerBadges);
-  html = replaceToken(html, '{{ADMIN_LINK_BLOCK}}', adminLinkBlock);
-  html = replaceToken(html, '{{OAUTH_LINK_BLOCK}}', oauthLinkBlock);
+  html = replaceTemplateToken(html, '{{PUBLIC_URL}}', escapeHtml(config.publicUrl));
+  html = replaceTemplateToken(html, '{{MCP_ENDPOINT}}', escapeHtml(mcpEndpoint));
+  html = replaceTemplateToken(html, '{{PROVIDERS_BADGES}}', providerBadges);
+  html = replaceTemplateToken(html, '{{ADMIN_LINK_BLOCK}}', adminLinkBlock);
+  html = replaceTemplateToken(html, '{{OAUTH_LINK_BLOCK}}', oauthLinkBlock);
 
   res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'");
   res.status(200).type('html').send(html);
@@ -201,8 +181,8 @@ app.use((req: Request, res: Response) => {
   }
 
   let html = notFoundPageTemplate;
-  html = replaceToken(html, '{{REQUEST_METHOD}}', escapeHtml(req.method));
-  html = replaceToken(html, '{{REQUEST_PATH}}', escapeHtml(req.path));
+  html = replaceTemplateToken(html, '{{REQUEST_METHOD}}', escapeHtml(req.method));
+  html = replaceTemplateToken(html, '{{REQUEST_PATH}}', escapeHtml(req.path));
 
   res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'");
   res.status(404).type('html').send(html);

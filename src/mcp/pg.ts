@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { PgValidationError, type PostgresClient } from '../db/pg.js';
-import { readThroughCache, type RedisCoordinator } from '../redis.js';
+import { readThroughCache, type RedisCoordinator } from '../lib/redis.js';
 import { logMcpToolCall } from './context.js';
 
 export function registerPgTools(

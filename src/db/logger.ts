@@ -1,6 +1,6 @@
-import crypto from 'node:crypto';
+import { generateUuid } from '../lib/crypto.js';
+import type { QueryLogEntry } from '../lib/redis.js';
 import { getMcpRequestContext } from '../mcp/context.js';
-import type { QueryLogEntry } from '../redis.js';
 
 export type DbLogProvider = 'mssql' | 'mongo' | 'pg';
 
@@ -66,7 +66,7 @@ export async function executeWithQueryLog<T>(
     });
 
     emitToSink({
-      id: crypto.randomUUID(),
+      id: generateUuid(),
       timestamp,
       provider: meta.provider,
       target: meta.target,
@@ -95,7 +95,7 @@ export async function executeWithQueryLog<T>(
     });
 
     emitToSink({
-      id: crypto.randomUUID(),
+      id: generateUuid(),
       timestamp,
       provider: meta.provider,
       target: meta.target,

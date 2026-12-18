@@ -1,14 +1,26 @@
-import crypto from 'node:crypto';
-import fs from 'node:fs';
 import path from 'node:path';
 import type { Express, Request, Response } from 'express';
 import {
   isValidRedirectUri,
-  timingSafeEqualString,
   type AccountStore,
   type OAuthClientAccount,
-} from './accounts.js';
-import type { RedisCoordinator } from './redis.js';
+} from './lib/accounts.js';
+import {
+  generateRandomBase64Url,
+  generateUuid,
+  sha256Base64Url,
+  signHs256Jwt,
+  timingSafeEqualString,
+  verifyHs256Jwt,
+} from './lib/crypto.js';
+import type { RedisCoordinator } from './lib/redis.js';
+import {
+  asString,
+  escapeHtml,
+  loadTextFileOrThrow,
+  replaceTemplateToken,
+  setNoStoreHeaders,
+} from './lib/utils.js';
 
 export { timingSafeEqualString };
 
@@ -61,81 +73,36 @@ const AUTH_CODE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const DEFAULT_SCOPE = 'mcp:read';
 const SUPPORTED_SCOPES = ['mcp:read'];
 
-const JWT_HEADER_B64 = Buffer.from(
-  JSON.stringify({ alg: 'HS256', typ: 'JWT' }),
-  'utf8',
-).toString('base64url');
-
-function signToken(payload: OAuthTokenPayload, secret: string): string {
-  const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
-  const signingInput = `${JWT_HEADER_B64}.${payloadB64}`;
-  const signature = crypto
-    .createHmac('sha256', secret)
-    .update(signingInput, 'utf8')
-    .digest('base64url');
-  return `${signingInput}.${signature}`;
-}
-
 export function verifyOAuthToken(
   token: string,
   expectedType: OAuthTokenType,
   config: Pick<OAuthConfig, 'tokenSecret' | 'publicUrl'>,
 ): OAuthTokenPayload | null {
-  const parts = token.split('.');
-  if (parts.length !== 3) {
+  const payload = verifyHs256Jwt<Partial<OAuthTokenPayload>>(token, config.tokenSecret);
+  if (!payload) {
     return null;
   }
 
-  const [headerB64, payloadB64, signatureB64] = parts;
-  if (!headerB64 || !payloadB64 || !signatureB64) {
+  if (
+    payload.type !== expectedType ||
+    payload.iss !== config.publicUrl ||
+    typeof payload.exp !== 'number' ||
+    typeof payload.iat !== 'number' ||
+    typeof payload.client_id !== 'string' ||
+    typeof payload.sub !== 'string' ||
+    typeof payload.scope !== 'string' ||
+    typeof payload.aud !== 'string' ||
+    typeof payload.jti !== 'string'
+  ) {
     return null;
   }
 
-  const signingInput = `${headerB64}.${payloadB64}`;
-  const expectedSig = crypto
-    .createHmac('sha256', config.tokenSecret)
-    .update(signingInput, 'utf8')
-    .digest('base64url');
-
-  if (!timingSafeEqualString(signatureB64, expectedSig)) {
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  if (payload.exp <= nowSeconds) {
     return null;
   }
 
-  try {
-    const header = JSON.parse(
-      Buffer.from(headerB64, 'base64url').toString('utf8'),
-    ) as { alg?: unknown; typ?: unknown };
-    if (header.alg !== 'HS256') {
-      return null;
-    }
-
-    const payload = JSON.parse(
-      Buffer.from(payloadB64, 'base64url').toString('utf8'),
-    ) as Partial<OAuthTokenPayload>;
-
-    if (
-      payload.type !== expectedType ||
-      payload.iss !== config.publicUrl ||
-      typeof payload.exp !== 'number' ||
-      typeof payload.iat !== 'number' ||
-      typeof payload.client_id !== 'string' ||
-      typeof payload.sub !== 'string' ||
-      typeof payload.scope !== 'string' ||
-      typeof payload.aud !== 'string' ||
-      typeof payload.jti !== 'string'
-    ) {
-      return null;
-    }
-
-    const nowSeconds = Math.floor(Date.now() / 1000);
-    if (payload.exp <= nowSeconds) {
-      return null;
-    }
-
-    return payload as OAuthTokenPayload;
-  } catch {
-    return null;
-  }
+  return payload as OAuthTokenPayload;
 }
 
 export function verifyAccessToken(
@@ -143,25 +110,6 @@ export function verifyAccessToken(
   config: Pick<OAuthConfig, 'tokenSecret' | 'publicUrl'>,
 ): OAuthTokenPayload | null {
   return verifyOAuthToken(token, 'access', config);
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
-}
-
-function asString(value: unknown): string {
-  if (typeof value === 'string') {
-    return value;
-  }
-  if (Array.isArray(value) && typeof value[0] === 'string') {
-    return value[0];
-  }
-  return '';
 }
 
 function extractClientCredentials(req: Request): { clientId: string; clientSecret: string } {
@@ -195,14 +143,7 @@ function extractClientCredentials(req: Request): { clientId: string; clientSecre
 export function loadApprovalPageTemplate(
   filePath = path.resolve(process.cwd(), 'data', 'oauthApprovedPage.html'),
 ): string {
-  if (!fs.existsSync(filePath)) {
-    throw new Error(`Approval page HTML template not found at "${filePath}".`);
-  }
-  return fs.readFileSync(filePath, 'utf8');
-}
-
-function replaceTemplateToken(template: string, token: string, value: string): string {
-  return template.split(token).join(value);
+  return loadTextFileOrThrow(filePath, `Approval page HTML template not found at "${filePath}".`);
 }
 
 function renderApprovalPage(
@@ -227,11 +168,6 @@ function renderApprovalPage(
   html = replaceTemplateToken(html, '{{RESPONSE_TYPE}}', escapeHtml(params.responseType || 'code'));
   html = replaceTemplateToken(html, '{{ERROR_BLOCK}}', errorBlock);
   return html;
-}
-
-function setNoStoreHeaders(res: Response): void {
-  res.setHeader('Cache-Control', 'no-store');
-  res.setHeader('Pragma', 'no-cache');
 }
 
 function sendOAuthError(
@@ -271,7 +207,7 @@ function issueTokens(
     type: 'access',
     iat: nowSeconds,
     exp: nowSeconds + ACCESS_TOKEN_TTL_SECONDS,
-    jti: crypto.randomUUID(),
+    jti: generateUuid(),
   };
 
   const refreshPayload: OAuthTokenPayload = {
@@ -283,14 +219,14 @@ function issueTokens(
     type: 'refresh',
     iat: nowSeconds,
     exp: nowSeconds + REFRESH_TOKEN_TTL_SECONDS,
-    jti: crypto.randomUUID(),
+    jti: generateUuid(),
   };
 
   return {
-    access_token: signToken(accessPayload, config.tokenSecret),
+    access_token: signHs256Jwt(accessPayload, config.tokenSecret),
     token_type: 'Bearer',
     expires_in: ACCESS_TOKEN_TTL_SECONDS,
-    refresh_token: signToken(refreshPayload, config.tokenSecret),
+    refresh_token: signHs256Jwt(refreshPayload, config.tokenSecret),
     scope,
   };
 }
@@ -475,7 +411,7 @@ export function registerOAuthRoutes(
 
     pruneExpiredCodes();
 
-    const code = crypto.randomBytes(32).toString('base64url');
+    const code = generateRandomBase64Url(32);
     const record: AuthorizationCodeRecord = {
       code,
       clientId: params.clientId,
@@ -561,10 +497,7 @@ export function registerOAuthRoutes(
         return;
       }
 
-      const computedChallenge = crypto
-        .createHash('sha256')
-        .update(codeVerifier, 'ascii')
-        .digest('base64url');
+      const computedChallenge = sha256Base64Url(codeVerifier, 'ascii');
 
       if (!timingSafeEqualString(computedChallenge, record.codeChallenge)) {
         sendOAuthError(res, 400, 'invalid_grant', 'PKCE code_verifier verification failed.');

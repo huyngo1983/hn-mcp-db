@@ -1,42 +1,18 @@
-import crypto from 'node:crypto';
-import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-
-/**
- * Constant-time string comparison backed by SHA-256 digests + crypto.timingSafeEqual.
- * Prevents timing attacks and avoids RangeError on differing input lengths.
- */
-export function timingSafeEqualString(a: string, b: string): boolean {
-  const hashA = crypto.createHash('sha256').update(a, 'utf8').digest();
-  const hashB = crypto.createHash('sha256').update(b, 'utf8').digest();
-  return crypto.timingSafeEqual(hashA, hashB);
-}
-
-const SCRYPT_SALT_BYTES = 16;
-const SCRYPT_KEY_LENGTH = 64;
-const SCRYPT_HASH_REGEX = /^scrypt\$([0-9a-f]{32})\$([0-9a-f]{128})$/;
-
-export function isApprovalPasswordHash(value: string): boolean {
-  return SCRYPT_HASH_REGEX.test(value);
-}
-
-export function hashApprovalPassword(plaintext: string): string {
-  const salt = crypto.randomBytes(SCRYPT_SALT_BYTES).toString('hex');
-  const derived = crypto.scryptSync(plaintext, salt, SCRYPT_KEY_LENGTH).toString('hex');
-  return `scrypt$${salt}$${derived}`;
-}
-
-export function verifyApprovalPasswordHash(candidatePassword: string, storedValue: string): boolean {
-  const match = SCRYPT_HASH_REGEX.exec(storedValue);
-  if (!match) {
-    return timingSafeEqualString(candidatePassword, storedValue);
-  }
-  const [, salt, expectedHex] = match;
-  const derived = crypto.scryptSync(candidatePassword, salt, SCRYPT_KEY_LENGTH);
-  const expected = Buffer.from(expectedHex, 'hex');
-  return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
-}
+import {
+  generateRandomHex,
+  hashApprovalPassword,
+  isApprovalPasswordHash,
+  timingSafeEqualString,
+  verifyApprovalPasswordHash,
+} from './crypto.js';
+import {
+  formatZodIssues,
+  maskSecret,
+  readJsonFileOrThrow,
+  writeJsonFileAtomically,
+} from './utils.js';
 
 /**
  * Validates that a redirect URI uses HTTPS or HTTP on localhost/loopback.
@@ -224,22 +200,6 @@ export interface UpdateOAuthClientPatch {
   enabled?: boolean;
   redirectUris?: string[];
   scopes?: string[];
-}
-
-function maskSecret(secret: string): string {
-  if (secret.length <= 8) {
-    return '****';
-  }
-  return `${secret.slice(0, 4)}...${secret.slice(-4)}`;
-}
-
-function formatZodIssues(issues: z.ZodIssue[]): string {
-  return issues
-    .map((issue) => {
-      const pathStr = issue.path.length > 0 ? issue.path.join('.') : 'root';
-      return `${pathStr}: ${issue.message}`;
-    })
-    .join('; ');
 }
 
 /**
@@ -430,7 +390,7 @@ export class AccountStore {
       const { nextData, result } = mutator(cloned);
       const validated = validateAccountsData(nextData);
 
-      writeAccountsFileAtomically(this.filePath, validated);
+      writeJsonFileAtomically(this.filePath, validated);
 
       this.data = validated;
       this.notifyChange();
@@ -455,7 +415,7 @@ export class AccountStore {
       const key =
         input.key && input.key.trim().length > 0
           ? input.key.trim()
-          : crypto.randomBytes(32).toString('hex');
+          : generateRandomHex(32);
 
       const candidate = ApiKeyAccountSchema.safeParse({
         id,
@@ -488,7 +448,7 @@ export class AccountStore {
       let rotatedKey: string | undefined;
 
       if (patch.rotateKey) {
-        nextKey = crypto.randomBytes(32).toString('hex');
+        nextKey = generateRandomHex(32);
         rotatedKey = nextKey;
       } else if (patch.key !== undefined && patch.key.trim() !== '') {
         nextKey = patch.key.trim();
@@ -543,7 +503,7 @@ export class AccountStore {
 
       let clientSecret: string | null = null;
       if (input.generateSecret) {
-        clientSecret = crypto.randomBytes(32).toString('hex');
+        clientSecret = generateRandomHex(32);
       } else if (input.clientSecret !== undefined && input.clientSecret !== null && input.clientSecret.trim() !== '') {
         clientSecret = input.clientSecret.trim();
       }
@@ -589,7 +549,7 @@ export class AccountStore {
       let generatedSecret: string | undefined;
 
       if (patch.generateSecret) {
-        nextSecret = crypto.randomBytes(32).toString('hex');
+        nextSecret = generateRandomHex(32);
         generatedSecret = nextSecret;
       } else if (patch.clientSecret !== undefined) {
         if (patch.clientSecret === null || patch.clientSecret.trim() === '') {
@@ -665,37 +625,12 @@ export function getDefaultAccountsFilePath(): string {
 }
 
 function readAccountsFile(filePath: string): AccountsData {
-  if (!fs.existsSync(filePath)) {
-    throw new Error(
-      `Accounts file not found at "${filePath}". Copy data/accounts.example.json to data/accounts.json and configure your accounts.`,
-    );
-  }
-
-  let rawText: string;
-  try {
-    rawText = fs.readFileSync(filePath, 'utf8');
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    throw new Error(`Failed to read accounts file "${filePath}": ${msg}`);
-  }
-
-  let parsedJson: unknown;
-  try {
-    parsedJson = JSON.parse(rawText);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    throw new Error(`Invalid JSON in accounts file "${filePath}": ${msg}`);
-  }
-
+  const parsedJson = readJsonFileOrThrow(
+    filePath,
+    'Accounts',
+    'Copy data/accounts.example.json to data/accounts.json and configure your accounts.',
+  );
   return validateAccountsData(parsedJson);
-}
-
-function writeAccountsFileAtomically(filePath: string, data: AccountsData): void {
-  const dir = path.dirname(filePath);
-  fs.mkdirSync(dir, { recursive: true });
-  const tmpPath = `${filePath}.tmp`;
-  fs.writeFileSync(tmpPath, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
-  fs.renameSync(tmpPath, filePath);
 }
 
 function readAndMigrateAccountsFile(filePath: string): AccountsData {
@@ -718,7 +653,7 @@ function readAndMigrateAccountsFile(filePath: string): AccountsData {
 
   if (migratedCount > 0) {
     try {
-      writeAccountsFileAtomically(filePath, normalized);
+      writeJsonFileAtomically(filePath, normalized);
       console.log(
         `[Auth] Hashed ${migratedCount} plaintext OAuth approvalPassword(s) in "${filePath}".`,
       );

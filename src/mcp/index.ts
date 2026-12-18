@@ -1,13 +1,13 @@
 import type { Express, Request, Response, RequestHandler } from 'express';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import type { AccountStore } from '../accounts.js';
-import type { AppConfig } from '../config.js';
 import type { MongoDbClient } from '../db/mongo.js';
 import type { PostgresClient } from '../db/pg.js';
 import type { SqlServerClient } from '../db/sql.js';
+import type { AccountStore } from '../lib/accounts.js';
+import type { AppConfig } from '../lib/config.js';
+import type { RedisCoordinator } from '../lib/redis.js';
 import { verifyAccessToken } from '../oauth.js';
-import type { RedisCoordinator } from '../redis.js';
 import {
   extractMcpRequestContext,
   runWithMcpRequestContext,

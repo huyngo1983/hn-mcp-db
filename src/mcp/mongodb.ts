@@ -5,7 +5,7 @@ import {
   MongoValidationError,
   type MongoDbClient,
 } from '../db/mongo.js';
-import { readThroughCache, type RedisCoordinator } from '../redis.js';
+import { readThroughCache, type RedisCoordinator } from '../lib/redis.js';
 import { logMcpToolCall } from './context.js';
 
 const READ_ONLY_ANNOTATIONS = {

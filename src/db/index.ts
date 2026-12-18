@@ -1,6 +1,10 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import {
+  formatZodIssues,
+  readJsonFileOrThrow,
+  writeJsonFileAtomically,
+} from '../lib/utils.js';
 import { MongoDbClient } from './mongo.js';
 import { PostgresClient, type PgConfig } from './pg.js';
 import { SqlServerClient } from './sql.js';
@@ -343,15 +347,6 @@ export interface ConnectionTestResult {
   ok: boolean;
   target?: string;
   error?: string;
-}
-
-function formatZodIssues(issues: z.ZodIssue[]): string {
-  return issues
-    .map((issue) => {
-      const pathStr = issue.path.length > 0 ? issue.path.join('.') : 'root';
-      return `${pathStr}: ${issue.message}`;
-    })
-    .join('; ');
 }
 
 function validateDatabasesData(raw: unknown): DatabasesData {
@@ -859,11 +854,7 @@ export class DatabaseManager {
   }
 
   private persistAtomically(validated: DatabasesData): void {
-    const dir = path.dirname(this.filePath);
-    fs.mkdirSync(dir, { recursive: true });
-    const tmpPath = `${this.filePath}.tmp`;
-    fs.writeFileSync(tmpPath, `${JSON.stringify(validated, null, 2)}\n`, 'utf8');
-    fs.renameSync(tmpPath, this.filePath);
+    writeJsonFileAtomically(this.filePath, validated);
   }
 
   private enqueueWrite<T>(fn: () => Promise<T> | T): Promise<T> {
@@ -1136,28 +1127,11 @@ export function getDefaultDatabasesFilePath(): string {
 }
 
 function readDatabasesFile(filePath: string): DatabasesData {
-  if (!fs.existsSync(filePath)) {
-    throw new Error(
-      `Databases file not found at "${filePath}". Copy data/databases.example.json to data/databases.json and configure your databases.`,
-    );
-  }
-
-  let rawText: string;
-  try {
-    rawText = fs.readFileSync(filePath, 'utf8');
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    throw new Error(`Failed to read databases file "${filePath}": ${msg}`);
-  }
-
-  let parsedJson: unknown;
-  try {
-    parsedJson = JSON.parse(rawText);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    throw new Error(`Invalid JSON in databases file "${filePath}": ${msg}`);
-  }
-
+  const parsedJson = readJsonFileOrThrow(
+    filePath,
+    'Databases',
+    'Copy data/databases.example.json to data/databases.json and configure your databases.',
+  );
   return validateDatabasesData(parsedJson);
 }
 

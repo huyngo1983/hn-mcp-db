@@ -1,7 +1,8 @@
-import crypto from 'node:crypto';
 import { Redis } from 'ioredis';
-import type { McpProvider } from './db/index.js';
-import type { AuthorizationCodeRecord } from './oauth.js';
+import type { McpProvider } from '../db/index.js';
+import type { AuthorizationCodeRecord } from '../oauth.js';
+import { generateUuid } from './crypto.js';
+import { truncateString } from './utils.js';
 
 export interface RedisConfig {
   url: string;
@@ -97,13 +98,6 @@ export interface RedisCoordinatorOptions {
 
 const DB_STATUS_TTL_SECONDS = 30;
 
-function truncateString(value: string, maxLen: number): string {
-  if (value.length <= maxLen) {
-    return value;
-  }
-  return `${value.slice(0, maxLen)}... [truncated]`;
-}
-
 function sanitizeLogEntry(entry: QueryLogEntry): QueryLogEntry {
   return {
     ...entry,
@@ -113,7 +107,7 @@ function sanitizeLogEntry(entry: QueryLogEntry): QueryLogEntry {
 }
 
 export class RedisCoordinator {
-  readonly instanceId = crypto.randomUUID();
+  readonly instanceId = generateUuid();
   readonly prefix: string;
   readonly cacheTtlSeconds: number;
 

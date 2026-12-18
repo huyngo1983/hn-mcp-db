@@ -1,6 +1,6 @@
 import 'dotenv/config';
-import type { McpProvider } from './db/index.js';
-import type { OAuthConfig } from './oauth.js';
+import type { McpProvider } from '../db/index.js';
+import type { OAuthConfig } from '../oauth.js';
 import type { RedisConfig } from './redis.js';
 
 export interface AdminConfig {
