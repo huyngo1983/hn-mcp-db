@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MCP Admin Manager</title>
+  <link rel="stylesheet" href="/admin/assets/styles.css" />
+</head>
+
+<body>
+  <!-- Login View -->
+  <section id="loginView" class="login-wrap">
+    <div class="login-card">
+      <h1>MCP Admin Manager</h1>
+      <p class="subtitle">Enter the server <code>ADMIN_PASSWORD</code> to manage accounts
+        (<code>data/accounts.json</code>) and databases (<code>data/databases.json</code>).</p>
+      <div id="loginError" class="error-box hidden" role="alert"></div>
+      <form id="loginForm">
+        <div class="field">
+          <label for="adminPasswordInput">Admin Password</label>
+          <input id="adminPasswordInput" type="password" required autofocus placeholder="Enter ADMIN_PASSWORD" />
+        </div>
+        <button class="btn-primary btn-full" type="submit">Sign In</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- Dashboard View -->
+  <section id="dashboardView" class="app-wrap hidden">
+    <header class="topbar">
+      <div>
+        <h1>MCP Admin Manager</h1>
+        <div id="summaryText" class="summary-text">Loading configuration...</div>
+      </div>
+      <div class="header-actions">
+        <button id="toggleWidthBtn" class="btn-secondary" type="button" aria-pressed="false" title="Toggle wide layout">Wide</button>
+        <button id="refreshBtn" class="btn-secondary" type="button">Refresh</button>
+        <button id="logoutBtn" class="btn-secondary" type="button">Logout</button>
+      </div>
+    </header>
+
+    <div id="secretBanner" class="secret-banner hidden">
+      <div class="secret-banner-head">
+        <strong id="secretBannerTitle">New Credential Created (copy now — shown once)</strong>
+        <button id="closeSecretBannerBtn" class="btn-secondary btn-sm" type="button">Dismiss</button>
+      </div>
+      <div id="secretBannerBody"></div>
+    </div>
+
+    <div class="tabs">
+      <button id="tabApiKeys" class="tab-btn active" type="button">API Keys</button>
+      <button id="tabOAuthClients" class="tab-btn" type="button">OAuth Clients</button>
+      <button id="tabDatabases" class="tab-btn" type="button">Databases</button>
+      <button id="tabLogs" class="tab-btn" type="button">Logs (1h)</button>
+    </div>
+
+    <!-- API Keys Tab -->
+    <div id="panelApiKeys" class="panel">
+      <div class="panel-header">
+        <h2>API Keys (Direct Bearer Auth)</h2>
+        <button id="newApiKeyBtn" class="btn-primary" type="button">+ New API Key</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Name</th>
+              <th>Key (Masked)</th>
+              <th>Databases</th>
+              <th>IPs</th>
+              <th>Status</th>
+              <th>Expires At</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="apiKeysBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- OAuth Clients Tab -->
+    <div id="panelOAuthClients" class="panel hidden">
+      <div class="panel-header">
+        <h2>OAuth Clients (OAuth 2.1 + PKCE)</h2>
+        <button id="newOAuthClientBtn" class="btn-primary" type="button">+ New OAuth Client</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Client ID</th>
+              <th>Name</th>
+              <th>Client Type</th>
+              <th>Databases</th>
+              <th>IPs</th>
+              <th>Redirect URIs</th>
+              <th>Scopes</th>
+              <th>Status</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="oauthClientsBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Databases Tab -->
+    <div id="panelDatabases" class="panel hidden">
+      <div class="panel-header">
+        <h2>Database Connections</h2>
+        <button id="newDatabaseBtn" class="btn-primary" type="button">+ Add Database</button>
+      </div>
+      <div class="db-toolbar">
+        <div class="db-filter-group" role="group" aria-label="Filter databases by provider">
+          <button id="dbFilterAllBtn" class="db-filter-btn active" type="button">All</button>
+          <button id="dbFilterMssqlBtn" class="db-filter-btn" type="button">mssql</button>
+          <button id="dbFilterMongoBtn" class="db-filter-btn" type="button">mongo</button>
+          <button id="dbFilterPgBtn" class="db-filter-btn" type="button">pg</button>
+        </div>
+        <span id="dbCountSummary" class="summary-text mono"></span>
+      </div>
+      <div id="databasesGrid" class="db-grid"></div>
+    </div>
+
+    <!-- Logs Tab -->
+    <div id="panelLogs" class="panel hidden">
+      <div class="panel-header">
+        <h2>Query Logs (Last 1 Hour)</h2>
+        <div class="logs-header-actions">
+          <div class="logs-refresh-group">
+            <select id="logsRefreshSelect" title="Auto-refresh interval">
+              <option value="0">Auto: Off</option>
+              <option value="3">Auto: 3s</option>
+              <option value="5">Auto: 5s</option>
+              <option value="10">Auto: 10s</option>
+              <option value="30">Auto: 30s</option>
+              <option value="60">Auto: 60s</option>
+              <option value="custom">Custom (s)</option>
+            </select>
+            <input id="logsRefreshCustomSec" type="number" min="2" max="3600" value="10" class="hidden logs-sec-input" title="Auto-refresh interval in seconds (2–3600)" />
+            <span id="logsRefreshStatus" class="logs-refresh-status mono hidden"></span>
+          </div>
+          <button id="logsRefreshBtn" class="btn-secondary" type="button">Refresh</button>
+          <button id="logsClearBtn" class="btn-danger" type="button">Clear Logs</button>
+        </div>
+      </div>
+      <div id="logsDisabledNotice" class="info-box hidden">
+        Redis is not configured (<code>REDIS_URL</code> is empty). Configure Redis to retain and inspect 1-hour query
+        logs across containers.
+      </div>
+      <div class="logs-toolbar">
+        <div class="logs-mode-switch" role="group" aria-label="Logs view mode">
+          <button id="logsModeNormalBtn" type="button" class="logs-mode-btn active">Normal</button>
+          <button id="logsModeGroupBtn" type="button" class="logs-mode-btn">Group</button>
+        </div>
+        <select id="logGroupGapSec" class="hidden" title="Max time gap between operations in the same prompt group">
+          <option value="10">Gap ≤ 10s</option>
+          <option value="20" selected>Gap ≤ 20s</option>
+          <option value="30">Gap ≤ 30s</option>
+          <option value="60">Gap ≤ 60s</option>
+        </select>
+        <select id="logFilterProvider">
+          <option value="">All Providers</option>
+          <option value="mssql">mssql</option>
+          <option value="mongo">mongo</option>
+          <option value="pg">pg</option>
+        </select>
+        <select id="logFilterDatabase">
+          <option value="">All Databases</option>
+        </select>
+        <select id="logFilterStatus">
+          <option value="">All Statuses</option>
+          <option value="ok">ok</option>
+          <option value="error">error</option>
+        </select>
+        <input id="logFilterAccount" type="text" placeholder="Filter by account ID/name" />
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Client / IP</th>
+              <th>Time</th>
+              <th>Provider / DB</th>
+              <th>Operation</th>
+              <th>Account</th>
+              <th>Status</th>
+              <th>Duration</th>
+              <th>Rows</th>
+              <th>Details</th>
+            </tr>
+          </thead>
+          <tbody id="logsBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- API Key Modal -->
+  <div id="apiKeyModalBackdrop" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="apiKeyModalTitle">New API Key</h3>
+        <button id="closeApiKeyModalBtn" class="btn-secondary btn-sm" type="button">Close</button>
+      </div>
+      <div id="apiKeyModalError" class="error-box hidden"></div>
+      <form id="apiKeyForm">
+        <div class="field">
+          <label for="akId">ID (unique identifier)</label>
+          <input id="akId" type="text" required placeholder="e.g. cursor-local" />
+          <div class="field-hint">Allowed: letters, numbers, ".", "_", "-"</div>
+        </div>
+        <div class="field">
+          <label for="akName">Name</label>
+          <input id="akName" type="text" required placeholder="e.g. Cursor Local Dev" />
+        </div>
+        <div class="field">
+          <label for="akKey">API Key Secret</label>
+          <input id="akKey" type="text" placeholder="Leave empty to auto-generate (create) or keep existing (edit)" />
+          <div id="akKeyHint" class="field-hint">Minimum 16 characters if specified manually.</div>
+        </div>
+        <div class="field">
+          <label for="akExpiresAt">Expires At (ISO-8601, optional)</label>
+          <input id="akExpiresAt" type="text" placeholder="e.g. 2027-01-01T00:00:00Z (blank = never expires)" />
+        </div>
+        <div class="field">
+          <label>Allowed Databases</label>
+          <div id="akAllowedDatabasesList" class="checkbox-list"></div>
+          <div class="field-hint">Leave all unchecked to allow access to every enabled database.</div>
+        </div>
+        <div class="field">
+          <label for="akAllowedIps">Allowed IPs / CIDRs (one per line, optional)</label>
+          <textarea id="akAllowedIps" placeholder="203.0.113.10&#10;10.0.0.0/8&#10;2001:db8::/32"></textarea>
+          <div class="field-hint">Leave blank to allow requests from any IP address.</div>
+        </div>
+        <div class="checkbox-row">
+          <input id="akEnabled" type="checkbox" checked />
+          <label for="akEnabled">Enabled</label>
+        </div>
+        <div class="modal-footer">
+          <button id="cancelApiKeyBtn" class="btn-secondary" type="button">Cancel</button>
+          <button class="btn-primary" type="submit">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- OAuth Client Modal -->
+  <div id="oauthModalBackdrop" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="oauthModalTitle">New OAuth Client</h3>
+        <button id="closeOAuthModalBtn" class="btn-secondary btn-sm" type="button">Close</button>
+      </div>
+      <div id="oauthModalError" class="error-box hidden"></div>
+      <form id="oauthForm">
+        <div class="field">
+          <label for="ocClientId">Client ID</label>
+          <input id="ocClientId" type="text" required placeholder="e.g. user-an" />
+          <div class="field-hint">Allowed: letters, numbers, ".", "_", "-"</div>
+        </div>
+        <div class="field">
+          <label for="ocName">Display Name</label>
+          <input id="ocName" type="text" required placeholder="e.g. Nguyen Van An" />
+        </div>
+        <div class="field">
+          <label for="ocApprovalPassword">Approval Password (per user)</label>
+          <input id="ocApprovalPassword" type="password" placeholder="Min 6 characters" />
+          <div id="ocApprovalPasswordHint" class="field-hint">User enters this password on /oauth/authorize.</div>
+        </div>
+        <div class="field">
+          <label for="ocSecretMode">Client Secret Mode</label>
+          <select id="ocSecretMode">
+            <option value="none">Public PKCE (no client_secret)</option>
+            <option value="generate">Generate random client_secret</option>
+            <option value="custom">Set custom client_secret</option>
+            <option value="keep">Keep existing client_secret</option>
+          </select>
+        </div>
+        <div id="ocCustomSecretField" class="field hidden">
+          <label for="ocCustomSecret">Custom Client Secret</label>
+          <input id="ocCustomSecret" type="text" placeholder="Enter client_secret" />
+        </div>
+        <div class="field">
+          <label for="ocRedirectUris">Allowed Redirect URIs (one per line, optional)</label>
+          <textarea id="ocRedirectUris" placeholder="https://gemini.google.com/callback"></textarea>
+          <div class="field-hint">Leave blank to allow any HTTPS or localhost redirect URI.</div>
+        </div>
+        <div class="field">
+          <label for="ocScopes">Scopes (comma-separated)</label>
+          <input id="ocScopes" type="text" value="mcp:read" />
+        </div>
+        <div class="field">
+          <label>Allowed Databases</label>
+          <div id="ocAllowedDatabasesList" class="checkbox-list"></div>
+          <div class="field-hint">Leave all unchecked to allow access to every enabled database.</div>
+        </div>
+        <div class="field">
+          <label for="ocAllowedIps">Allowed IPs / CIDRs (one per line, optional)</label>
+          <textarea id="ocAllowedIps" placeholder="203.0.113.10&#10;10.0.0.0/8"></textarea>
+          <div class="field-hint">Enforced on /mcp and /oauth/token. Leave blank to allow any IP.</div>
+        </div>
+        <div class="checkbox-row">
+          <input id="ocEnabled" type="checkbox" checked />
+          <label for="ocEnabled">Enabled</label>
+        </div>
+        <div class="modal-footer">
+          <button id="cancelOAuthBtn" class="btn-secondary" type="button">Cancel</button>
+          <button class="btn-primary" type="submit">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Database Add / Edit Modal -->
+  <div id="dbModalBackdrop" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="dbModalTitle">Add Database Connection</h3>
+        <button id="closeDbModalBtn" class="btn-secondary btn-sm" type="button">Close</button>
+      </div>
+      <div id="dbModalError" class="error-box hidden"></div>
+      <form id="dbForm">
+        <div class="grid-2">
+          <div class="field">
+            <label for="dbId">Database ID</label>
+            <input id="dbId" type="text" required placeholder="e.g. pg-sales" />
+            <div class="field-hint">Unique ID used in <code>databaseId</code>.</div>
+          </div>
+          <div class="field">
+            <label for="dbProvider">Provider</label>
+            <select id="dbProvider">
+              <option value="mssql">SQL Server (mssql)</option>
+              <option value="mongo">MongoDB (mongo)</option>
+              <option value="pg">PostgreSQL (pg)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="dbName">Display Name</label>
+          <input id="dbName" type="text" required placeholder="e.g. Sales Analytics" />
+        </div>
+        <div class="field">
+          <label for="dbDescription">Description (shown to AI in list_databases)</label>
+          <textarea id="dbDescription" placeholder="e.g. Daily revenue rollups and marketing funnel metrics"></textarea>
+        </div>
+        <div class="checkbox-row">
+          <input id="dbEnabled" type="checkbox" checked />
+          <label for="dbEnabled">Enabled</label>
+        </div>
+
+        <!-- MSSQL Fields -->
+        <div id="dbSectionMssql">
+          <div class="field">
+            <label for="dbMssqlMode">Connection Mode</label>
+            <select id="dbMssqlMode">
+              <option value="connectionString">Connection String (ADO.NET / URI)</option>
+              <option value="params">Host / Port / Credentials</option>
+            </select>
+          </div>
+          <div id="dbMssqlConnStrFields" class="field">
+            <label for="dbMssqlConnStr">Connection String</label>
+            <input id="dbMssqlConnStr" type="text" placeholder="Leave blank to keep existing (when editing)" />
+            <div id="dbMssqlConnStrHint" class="field-hint"></div>
+          </div>
+          <div id="dbMssqlParamsFields" class="hidden">
+            <div class="grid-2">
+              <div class="field">
+                <label for="dbMssqlHost">Host</label>
+                <input id="dbMssqlHost" type="text" placeholder="127.0.0.1" />
+              </div>
+              <div class="field">
+                <label for="dbMssqlPort">Port</label>
+                <input id="dbMssqlPort" type="number" min="1" max="65535" value="1433" />
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="field">
+                <label for="dbMssqlUser">Username</label>
+                <input id="dbMssqlUser" type="text" placeholder="sa" />
+              </div>
+              <div class="field">
+                <label for="dbMssqlPassword">Password</label>
+                <input id="dbMssqlPassword" type="password" placeholder="Leave blank to keep existing" />
+                <div id="dbMssqlPasswordHint" class="field-hint"></div>
+              </div>
+            </div>
+            <div class="field">
+              <label for="dbMssqlDatabase">Database Name</label>
+              <input id="dbMssqlDatabase" type="text" placeholder="master" />
+            </div>
+            <div class="grid-2">
+              <div class="checkbox-row">
+                <input id="dbMssqlEncrypt" type="checkbox" />
+                <label for="dbMssqlEncrypt">Encrypt TLS</label>
+              </div>
+              <div class="checkbox-row">
+                <input id="dbMssqlTrustCert" type="checkbox" checked />
+                <label for="dbMssqlTrustCert">Trust Server Certificate</label>
+              </div>
+            </div>
+          </div>
+          <div class="field">
+            <label for="dbMssqlAllowedTables">Allowed Tables (optional, one per line)</label>
+            <textarea id="dbMssqlAllowedTables" placeholder="dbo.Orders&#10;dbo.Customers"></textarea>
+            <div class="field-hint">Leave blank to allow all tables/views.</div>
+          </div>
+        </div>
+
+        <!-- MongoDB Fields -->
+        <div id="dbSectionMongo" class="hidden">
+          <div class="field">
+            <label for="dbMongoMode">Connection Mode</label>
+            <select id="dbMongoMode">
+              <option value="uri">MongoDB URI (mongodb:// or mongodb+srv://)</option>
+              <option value="params">Host / Port / Credentials</option>
+            </select>
+          </div>
+          <div id="dbMongoUriFields" class="field">
+            <label for="dbMongoUri">MongoDB URI</label>
+            <input id="dbMongoUri" type="text" placeholder="Leave blank to keep existing (when editing)" />
+            <div id="dbMongoUriHint" class="field-hint"></div>
+          </div>
+          <div id="dbMongoParamsFields" class="hidden">
+            <div class="grid-2">
+              <div class="field">
+                <label for="dbMongoHost">Host</label>
+                <input id="dbMongoHost" type="text" placeholder="127.0.0.1" />
+              </div>
+              <div class="field">
+                <label for="dbMongoPort">Port</label>
+                <input id="dbMongoPort" type="number" min="1" max="65535" value="27017" />
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="field">
+                <label for="dbMongoUser">Username (optional)</label>
+                <input id="dbMongoUser" type="text" placeholder="" />
+              </div>
+              <div class="field">
+                <label for="dbMongoPassword">Password</label>
+                <input id="dbMongoPassword" type="password" placeholder="Leave blank to keep existing" />
+                <div id="dbMongoPasswordHint" class="field-hint"></div>
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="field">
+                <label for="dbMongoDatabase">Database Name</label>
+                <input id="dbMongoDatabase" type="text" placeholder="mydb" />
+              </div>
+              <div class="field">
+                <label for="dbMongoAuthSource">Auth Source</label>
+                <input id="dbMongoAuthSource" type="text" value="admin" />
+              </div>
+            </div>
+          </div>
+          <div class="field">
+            <label for="dbMongoAllowedCollections">Allowed Collections (optional, one per line)</label>
+            <textarea id="dbMongoAllowedCollections" placeholder="users&#10;orders"></textarea>
+            <div class="field-hint">Leave blank to allow all collections.</div>
+          </div>
+        </div>
+
+        <!-- PostgreSQL Fields -->
+        <div id="dbSectionPg" class="hidden">
+          <div class="field">
+            <label for="dbPgMode">Connection Mode</label>
+            <select id="dbPgMode">
+              <option value="connectionString">Connection String (postgresql://...)</option>
+              <option value="params">Host / Port / Credentials</option>
+            </select>
+          </div>
+          <div id="dbPgConnStrFields" class="field">
+            <label for="dbPgConnStr">Connection String</label>
+            <input id="dbPgConnStr" type="text" placeholder="Leave blank to keep existing (when editing)" />
+            <div id="dbPgConnStrHint" class="field-hint"></div>
+          </div>
+          <div id="dbPgParamsFields" class="hidden">
+            <div class="grid-2">
+              <div class="field">
+                <label for="dbPgHost">Host</label>
+                <input id="dbPgHost" type="text" placeholder="127.0.0.1" />
+              </div>
+              <div class="field">
+                <label for="dbPgPort">Port</label>
+                <input id="dbPgPort" type="number" min="1" max="65535" value="5432" />
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="field">
+                <label for="dbPgUser">Username</label>
+                <input id="dbPgUser" type="text" placeholder="postgres" />
+              </div>
+              <div class="field">
+                <label for="dbPgPassword">Password</label>
+                <input id="dbPgPassword" type="password" placeholder="Leave blank to keep existing" />
+                <div id="dbPgPasswordHint" class="field-hint"></div>
+              </div>
+            </div>
+            <div class="field">
+              <label for="dbPgDatabase">Database Name</label>
+              <input id="dbPgDatabase" type="text" placeholder="postgres" />
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="checkbox-row">
+              <input id="dbPgSsl" type="checkbox" />
+              <label for="dbPgSsl">Enable SSL / TLS</label>
+            </div>
+            <div class="checkbox-row">
+              <input id="dbPgRejectUnauthorized" type="checkbox" />
+              <label for="dbPgRejectUnauthorized">Verify SSL Certificate</label>
+            </div>
+          </div>
+          <div class="field">
+            <label for="dbPgAllowedTables">Allowed Tables (optional, one per line)</label>
+            <textarea id="dbPgAllowedTables" placeholder="public.users&#10;public.orders"></textarea>
+            <div class="field-hint">Leave blank to allow all tables/views.</div>
+          </div>
+        </div>
+
+        <div id="dbModalTestResult" class="test-result hidden"></div>
+
+        <div class="modal-footer">
+          <button id="dbTestConnBtn" class="btn-secondary" type="button">Test Connection</button>
+          <button id="cancelDbBtn" class="btn-secondary" type="button">Cancel</button>
+          <button class="btn-primary" type="submit">Save &amp; Apply</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module" src="/admin/assets/js/main.js"></script>
+</body>
+
+</html>

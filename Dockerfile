@@ -27,6 +27,7 @@ RUN npm ci --omit=dev && npm cache clean --force
 
 COPY --from=builder --chown=node:node /app/dist ./dist
 COPY --chown=node:node data/*.html ./data/
+COPY --chown=node:node public ./public
 
 USER node
 

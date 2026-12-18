@@ -1,5 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Request } from 'express';
+import { z } from 'zod';
+import type { McpProvider } from '../db/index.js';
 import { getClientIp } from '../lib/utils.js';
 
 export interface McpAuthInfo {
@@ -7,6 +9,7 @@ export interface McpAuthInfo {
   accountId: string;
   accountName: string;
   clientId?: string;
+  allowedDatabases: string[];
 }
 
 export interface McpRequestContext extends McpAuthInfo {
@@ -14,6 +17,48 @@ export interface McpRequestContext extends McpAuthInfo {
   forwardedFor?: string;
   userAgent: string;
   origin?: string;
+}
+
+export const databaseIdInputSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(64)
+  .optional()
+  .describe(
+    'Optional database ID (from list_databases). Required when multiple databases are available for this provider.',
+  );
+
+export function resolveProviderClient<T>(
+  provider: McpProvider,
+  clients: Map<string, T>,
+  databaseId?: string,
+): { client: T; databaseId: string } | { error: string } {
+  const requestedId = databaseId?.trim();
+  if (requestedId) {
+    const found = clients.get(requestedId);
+    if (!found) {
+      return {
+        error: `Database "${requestedId}" is not available. Call list_databases to see accessible databases.`,
+      };
+    }
+    return { client: found, databaseId: requestedId };
+  }
+
+  if (clients.size === 1) {
+    const first = clients.entries().next().value as [string, T];
+    return { databaseId: first[0], client: first[1] };
+  }
+
+  if (clients.size > 1) {
+    return {
+      error: `Multiple ${provider} databases are available (${Array.from(clients.keys()).join(', ')}). Specify "databaseId" or call list_databases first.`,
+    };
+  }
+
+  return {
+    error: `No ${provider} databases are available for this account.`,
+  };
 }
 
 const mcpRequestContextStorage = new AsyncLocalStorage<McpRequestContext>();
@@ -33,6 +78,7 @@ export function extractMcpRequestContext(req: Request, authInfo: McpAuthInfo): M
     accountId: authInfo.accountId,
     accountName: authInfo.accountName,
     clientId: authInfo.clientId,
+    allowedDatabases: [...authInfo.allowedDatabases],
   };
 }
 

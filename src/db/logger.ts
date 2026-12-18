@@ -6,6 +6,7 @@ export type DbLogProvider = 'mssql' | 'mongo' | 'pg';
 
 export interface QueryLogMeta<T> {
   provider: DbLogProvider;
+  databaseId: string;
   target: string;
   operation: string;
   query?: string;
@@ -44,10 +45,12 @@ export async function executeWithQueryLog<T>(
 
   const baseFields: Record<string, unknown> = {
     timestamp,
+    databaseId: meta.databaseId,
     target: meta.target,
     operation: meta.operation,
     ...(ctx?.accountId ? { accountId: ctx.accountId } : {}),
     ...(ctx?.accountName ? { accountName: ctx.accountName } : {}),
+    ...(ctx?.userAgent ? { userAgent: ctx.userAgent } : {}),
     ...(meta.collection ? { collection: meta.collection } : {}),
     ...(trimmedQuery !== undefined ? { query: trimmedQuery } : {}),
     ...(meta.params !== undefined ? { params: meta.params } : {}),
@@ -58,7 +61,7 @@ export async function executeWithQueryLog<T>(
     const durationMs = Date.now() - startedAt;
     const resultCount = meta.getResultCount ? meta.getResultCount(result) : undefined;
 
-    console.log(`[DB Query][${meta.provider}] ${meta.operation}`, {
+    console.log(`[DB Query][${meta.provider}:${meta.databaseId}] ${meta.operation}`, {
       ...baseFields,
       status: 'ok',
       durationMs,
@@ -69,6 +72,7 @@ export async function executeWithQueryLog<T>(
       id: generateUuid(),
       timestamp,
       provider: meta.provider,
+      databaseId: meta.databaseId,
       target: meta.target,
       operation: meta.operation,
       status: 'ok',
@@ -76,6 +80,7 @@ export async function executeWithQueryLog<T>(
       ...(ctx?.accountId ? { accountId: ctx.accountId } : {}),
       ...(ctx?.accountName ? { accountName: ctx.accountName } : {}),
       ...(ctx?.ip ? { ip: ctx.ip } : {}),
+      ...(ctx?.userAgent ? { userAgent: ctx.userAgent } : {}),
       ...(meta.collection ? { collection: meta.collection } : {}),
       ...(trimmedQuery !== undefined ? { query: trimmedQuery } : {}),
       ...(meta.params !== undefined ? { params: meta.params } : {}),
@@ -87,7 +92,7 @@ export async function executeWithQueryLog<T>(
     const durationMs = Date.now() - startedAt;
     const message = err instanceof Error ? err.message : String(err);
 
-    console.error(`[DB Query][${meta.provider}] ${meta.operation} FAILED`, {
+    console.error(`[DB Query][${meta.provider}:${meta.databaseId}] ${meta.operation} FAILED`, {
       ...baseFields,
       status: 'error',
       durationMs,
@@ -98,6 +103,7 @@ export async function executeWithQueryLog<T>(
       id: generateUuid(),
       timestamp,
       provider: meta.provider,
+      databaseId: meta.databaseId,
       target: meta.target,
       operation: meta.operation,
       status: 'error',
@@ -105,6 +111,7 @@ export async function executeWithQueryLog<T>(
       ...(ctx?.accountId ? { accountId: ctx.accountId } : {}),
       ...(ctx?.accountName ? { accountName: ctx.accountName } : {}),
       ...(ctx?.ip ? { ip: ctx.ip } : {}),
+      ...(ctx?.userAgent ? { userAgent: ctx.userAgent } : {}),
       ...(meta.collection ? { collection: meta.collection } : {}),
       ...(trimmedQuery !== undefined ? { query: trimmedQuery } : {}),
       ...(meta.params !== undefined ? { params: meta.params } : {}),

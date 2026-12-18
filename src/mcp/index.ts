@@ -1,15 +1,17 @@
 import type { Express, Request, Response, RequestHandler } from 'express';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import type { MongoDbClient } from '../db/mongo.js';
-import type { PostgresClient } from '../db/pg.js';
-import type { SqlServerClient } from '../db/sql.js';
+import { z } from 'zod';
+import type { ScopedMcpClients } from '../db/index.js';
 import type { AccountStore } from '../lib/accounts.js';
 import type { AppConfig } from '../lib/config.js';
+import { isIpAllowed } from '../lib/ipFilter.js';
 import type { RedisCoordinator } from '../lib/redis.js';
+import { getClientIp } from '../lib/utils.js';
 import { verifyAccessToken } from '../oauth.js';
 import {
   extractMcpRequestContext,
+  logMcpToolCall,
   runWithMcpRequestContext,
   type McpAuthInfo,
 } from './context.js';
@@ -17,28 +19,70 @@ import { registerMongodbTools } from './mongodb.js';
 import { registerMssqlTools } from './mssql.js';
 import { registerPgTools } from './pg.js';
 
-export interface McpDataClients {
-  sqlClient?: SqlServerClient;
-  mongoClient?: MongoDbClient;
-  pgClient?: PostgresClient;
-}
-
-export function createMcpServer(clients: McpDataClients, redis?: RedisCoordinator): McpServer {
+export function createMcpServer(clients: ScopedMcpClients, redis?: RedisCoordinator): McpServer {
   const server = new McpServer({
     name: 'database-mcp-server',
-    version: '1.0.0',
+    version: '2.0.0',
   });
 
-  if (clients.sqlClient) {
-    registerMssqlTools(server, clients.sqlClient, redis);
+  if (clients.databases.length > 0) {
+    server.registerTool(
+      'list_databases',
+      {
+        title: 'List Accessible Databases',
+        description:
+          'List all database connections accessible to the current account (id, name, provider, description). Use the returned "id" as "databaseId" in provider tools when multiple databases exist.',
+        inputSchema: {
+          provider: z
+            .enum(['mssql', 'mongo', 'pg'])
+            .optional()
+            .describe('Optional provider filter (mssql, mongo, or pg).'),
+        },
+        annotations: {
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      async ({ provider }) => {
+        logMcpToolCall('mcp', 'list_databases', { provider });
+        const filtered = provider
+          ? clients.databases.filter((db) => db.provider === provider)
+          : clients.databases;
+        return {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify(
+                {
+                  count: filtered.length,
+                  databases: filtered.map((db) => ({
+                    id: db.id,
+                    name: db.name,
+                    provider: db.provider,
+                    description: db.description,
+                  })),
+                },
+                null,
+                2,
+              ),
+            },
+          ],
+        };
+      },
+    );
   }
 
-  if (clients.mongoClient) {
-    registerMongodbTools(server, clients.mongoClient, redis);
+  if (clients.mssql.size > 0) {
+    registerMssqlTools(server, clients.mssql, redis);
   }
 
-  if (clients.pgClient) {
-    registerPgTools(server, clients.pgClient, redis);
+  if (clients.mongo.size > 0) {
+    registerMongodbTools(server, clients.mongo, redis);
+  }
+
+  if (clients.pg.size > 0) {
+    registerPgTools(server, clients.pg, redis);
   }
 
   return server;
@@ -47,11 +91,11 @@ export function createMcpServer(clients: McpDataClients, redis?: RedisCoordinato
 export function registerMcpRoutes(
   app: Express,
   config: AppConfig,
-  getClients: () => McpDataClients,
+  getScopedClients: (allowedDatabases?: readonly string[]) => ScopedMcpClients,
   accountStore: AccountStore,
   redis?: RedisCoordinator,
 ): void {
-  // Bearer authentication middleware for /mcp (supports API keys and OAuth access tokens)
+  // Bearer authentication + IP allowlist middleware for /mcp (supports API keys and OAuth access tokens)
   const authenticateMcpRequest: RequestHandler = (req, res, next) => {
     const wwwAuthenticateHeader = `Bearer resource_metadata="${config.publicUrl}/.well-known/oauth-protected-resource"`;
     const authHeader = req.headers.authorization;
@@ -75,13 +119,25 @@ export function registerMcpRoutes(
       return;
     }
 
+    const clientIp = getClientIp(req);
+
     // (a) API key check from AccountStore (constant-time via crypto.timingSafeEqual)
     const apiKeyAccount = accountStore.verifyApiKey(token);
     if (apiKeyAccount) {
+      if (!isIpAllowed(clientIp, apiKeyAccount.allowedIps)) {
+        console.warn(`[Auth] IP blocked for API key "${apiKeyAccount.id}" from ${clientIp}`);
+        res.status(403).json({
+          error: 'ip_not_allowed',
+          error_description: 'Client IP is not permitted for this account.',
+        });
+        return;
+      }
+
       res.locals.mcpAuth = {
         authType: 'api_key',
         accountId: apiKeyAccount.id,
         accountName: apiKeyAccount.name,
+        allowedDatabases: [...apiKeyAccount.allowedDatabases],
       } satisfies McpAuthInfo;
       next();
       return;
@@ -92,11 +148,23 @@ export function registerMcpRoutes(
     if (oauthPayload) {
       const oauthClient = accountStore.findOAuthClient(oauthPayload.client_id);
       if (oauthClient) {
+        if (!isIpAllowed(clientIp, oauthClient.allowedIps)) {
+          console.warn(
+            `[Auth] IP blocked for OAuth client "${oauthClient.clientId}" from ${clientIp}`,
+          );
+          res.status(403).json({
+            error: 'ip_not_allowed',
+            error_description: 'Client IP is not permitted for this account.',
+          });
+          return;
+        }
+
         res.locals.mcpAuth = {
           authType: 'oauth',
           accountId: oauthClient.clientId,
           accountName: oauthClient.name,
           clientId: oauthClient.clientId,
+          allowedDatabases: [...oauthClient.allowedDatabases],
         } satisfies McpAuthInfo;
         next();
         return;
@@ -110,9 +178,33 @@ export function registerMcpRoutes(
     });
   };
 
+  // Log every incoming request to /mcp (method, JSON-RPC method, client IP, and User-Agent)
+  app.use('/mcp', (req: Request, _res: Response, next) => {
+    const rpcMethod =
+      req.body &&
+      typeof req.body === 'object' &&
+      typeof (req.body as { method?: unknown }).method === 'string'
+        ? (req.body as { method: string }).method
+        : undefined;
+    console.log('[MCP] Request /mcp', {
+      method: req.method,
+      ...(rpcMethod ? { rpcMethod } : {}),
+      ip: getClientIp(req),
+      userAgent: req.get('user-agent') || 'unknown',
+    });
+    next();
+  });
+
   // Stateless Streamable HTTP MCP endpoint
   app.post('/mcp', authenticateMcpRequest, async (req: Request, res: Response) => {
-    const mcpServer = createMcpServer(getClients(), redis);
+    const authInfo = (res.locals.mcpAuth as McpAuthInfo | undefined) ?? {
+      authType: 'api_key',
+      accountId: 'unknown',
+      accountName: 'unknown',
+      allowedDatabases: [],
+    };
+    const scopedClients = getScopedClients(authInfo.allowedDatabases);
+    const mcpServer = createMcpServer(scopedClients, redis);
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
     });
@@ -122,11 +214,6 @@ export function registerMcpRoutes(
       void mcpServer.close().catch(() => undefined);
     });
 
-    const authInfo = (res.locals.mcpAuth as McpAuthInfo | undefined) ?? {
-      authType: 'api_key',
-      accountId: 'unknown',
-      accountName: 'unknown',
-    };
     const reqCtx = extractMcpRequestContext(req, authInfo);
 
     try {

@@ -2,11 +2,15 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { PgValidationError, type PostgresClient } from '../db/pg.js';
 import { readThroughCache, type RedisCoordinator } from '../lib/redis.js';
-import { logMcpToolCall } from './context.js';
+import {
+  databaseIdInputSchema,
+  logMcpToolCall,
+  resolveProviderClient,
+} from './context.js';
 
 export function registerPgTools(
   server: McpServer,
-  pgClient: PostgresClient,
+  pgClients: Map<string, PostgresClient>,
   redis?: RedisCoordinator,
 ): void {
   // Tool 1: pg_list_tables
@@ -17,6 +21,7 @@ export function registerPgTools(
       description:
         'List available PostgreSQL tables and views (table_schema, table_name, table_type) from information_schema.tables.',
       inputSchema: {
+        databaseId: databaseIdInputSchema,
         schema: z
           .string()
           .trim()
@@ -31,14 +36,22 @@ export function registerPgTools(
         idempotentHint: true,
       },
     },
-    async ({ schema }) => {
-      logMcpToolCall('pg', 'list_tables', { schema });
+    async ({ databaseId, schema }) => {
+      const resolved = resolveProviderClient('pg', pgClients, databaseId);
+      if ('error' in resolved) {
+        return {
+          isError: true,
+          content: [{ type: 'text', text: resolved.error }],
+        };
+      }
+
+      logMcpToolCall('pg', 'list_tables', { databaseId: resolved.databaseId, schema });
       try {
         const tables = await readThroughCache(
           redis,
-          'pg',
+          resolved.databaseId,
           `list_tables:${schema ?? '*'}`,
-          () => pgClient.listTables(schema),
+          () => resolved.client.listTables(schema),
         );
 
         return {
@@ -47,6 +60,7 @@ export function registerPgTools(
               type: 'text',
               text: JSON.stringify(
                 {
+                  databaseId: resolved.databaseId,
                   count: tables.length,
                   tables,
                 },
@@ -74,6 +88,7 @@ export function registerPgTools(
       description:
         'Return column definitions (name, data type, length, nullability, default, primary key) for a specified PostgreSQL table.',
       inputSchema: {
+        databaseId: databaseIdInputSchema,
         schema: z
           .string()
           .trim()
@@ -94,9 +109,17 @@ export function registerPgTools(
         idempotentHint: true,
       },
     },
-    async ({ schema, table }) => {
-      logMcpToolCall('pg', 'describe_table', { schema, table });
-      if (!pgClient.isTableAllowed(schema, table)) {
+    async ({ databaseId, schema, table }) => {
+      const resolved = resolveProviderClient('pg', pgClients, databaseId);
+      if ('error' in resolved) {
+        return {
+          isError: true,
+          content: [{ type: 'text', text: resolved.error }],
+        };
+      }
+
+      logMcpToolCall('pg', 'describe_table', { databaseId: resolved.databaseId, schema, table });
+      if (!resolved.client.isTableAllowed(schema, table)) {
         return {
           isError: true,
           content: [
@@ -111,9 +134,9 @@ export function registerPgTools(
       try {
         const columns = await readThroughCache(
           redis,
-          'pg',
+          resolved.databaseId,
           `describe_table:${schema.toLowerCase()}.${table.toLowerCase()}`,
-          () => pgClient.describeTable(schema, table),
+          () => resolved.client.describeTable(schema, table),
           (rows) => rows.length > 0,
         );
 
@@ -135,6 +158,7 @@ export function registerPgTools(
               type: 'text',
               text: JSON.stringify(
                 {
+                  databaseId: resolved.databaseId,
                   schema,
                   table,
                   columnCount: columns.length,
@@ -164,6 +188,7 @@ export function registerPgTools(
       description:
         'Execute a read-only PostgreSQL SELECT or WITH (CTE) query inside a READ ONLY transaction. Semicolons and write/DDL keywords are blocked. Automatically capped at 100 rows.',
       inputSchema: {
+        databaseId: databaseIdInputSchema,
         query: z
           .string()
           .trim()
@@ -177,16 +202,24 @@ export function registerPgTools(
         idempotentHint: true,
       },
     },
-    async ({ query }) => {
-      logMcpToolCall('pg', 'run_select_query', { query });
+    async ({ databaseId, query }) => {
+      const resolved = resolveProviderClient('pg', pgClients, databaseId);
+      if ('error' in resolved) {
+        return {
+          isError: true,
+          content: [{ type: 'text', text: resolved.error }],
+        };
+      }
+
+      logMcpToolCall('pg', 'run_select_query', { databaseId: resolved.databaseId, query });
       try {
-        const result = await pgClient.runSelectQuery(query);
+        const result = await resolved.client.runSelectQuery(query);
 
         return {
           content: [
             {
               type: 'text',
-              text: JSON.stringify(result, null, 2),
+              text: JSON.stringify({ databaseId: resolved.databaseId, ...result }, null, 2),
             },
           ],
         };

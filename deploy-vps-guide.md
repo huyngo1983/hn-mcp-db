@@ -56,11 +56,12 @@ NPM_NETWORK=<your-npm-network-name>
 
 - Set strong `apiKeys[].key` values (minimum 16 characters).
 - Configure `oauthClients[]` with per-user `approvalPassword` (minimum 6 characters).
+- Optionally restrict accounts using `allowedDatabases` (array of database IDs, `[]` = all) and `allowedIps` (array of IPv4/IPv6 addresses or CIDRs, `[]` = any IP).
 
 ### Edit `data/databases.json`
 
-- Configure `mssql` and/or `mongo` (you can also configure and test connections later via `/admin`).
-- **Tip:** If SQL Server or MongoDB runs directly on the VPS host (outside Docker), use host `host.docker.internal` instead of `127.0.0.1`.
+- Configure one or more named connections in `connections[]` (`mssql`, `mongo`, `pg`), or manage them later via `/admin` (existing v1 `data/databases.json` files are automatically backed up to `data/databases.v1.backup.json` and migrated to v2 on startup).
+- **Tip:** If SQL Server, MongoDB, or PostgreSQL runs directly on the VPS host (outside Docker), use host `host.docker.internal` instead of `127.0.0.1`.
 
 ---
 
@@ -146,7 +147,7 @@ location /mcp {
    ```
 
 3. **Admin Management UI:**
-   Open `https://mcp.example.com/admin` in your browser and sign in with `ADMIN_PASSWORD`. Use the **Databases** tab → **Test Connection** → **Save & Apply**.
+   Open `https://mcp.example.com/admin` in your browser and sign in with `ADMIN_PASSWORD`. Use the **Databases** tab → **+ Add Database** / **Edit** → **Test Connection** → **Save & Apply**.
 
 4. **MCP endpoint check (expects `401` + `WWW-Authenticate` without a token):**
    ```bash

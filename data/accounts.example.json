@@ -5,7 +5,9 @@
       "name": "Cursor Local Dev",
       "key": "replace-with-strong-random-api-key-min-16-chars",
       "enabled": true,
-      "expiresAt": null
+      "expiresAt": null,
+      "allowedDatabases": [],
+      "allowedIps": []
     }
   ],
   "oauthClients": [
@@ -20,7 +22,9 @@
       ],
       "scopes": [
         "mcp:read"
-      ]
+      ],
+      "allowedDatabases": [],
+      "allowedIps": []
     }
   ]
 }

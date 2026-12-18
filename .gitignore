@@ -1,5 +1,6 @@
 node_modules/
 dist/
+dist-dev/
 .env
 .env.local
 .env.*.local
@@ -10,3 +11,4 @@ data/accounts.json
 data/accounts.json.tmp
 data/databases.json
 data/databases.json.tmp
+data/databases.v1.backup.json

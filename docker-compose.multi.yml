@@ -32,6 +32,7 @@ services:
       PUBLIC_URL: ${ADMIN_PUBLIC_URL:-https://mcp-admin.example.com}
       MCP_ENABLED: "false"
       MCP_ALLOWED_PROVIDERS: "none"
+      # Optional: MCP_ALLOWED_DATABASES: "none"
       ADMIN_UI_ENABLED: "true"
 
   mcp-mssql:
@@ -65,6 +66,7 @@ services:
       PUBLIC_URL: ${PG_PUBLIC_URL:-https://mcp-pg.example.com}
       MCP_ENABLED: "true"
       MCP_ALLOWED_PROVIDERS: "pg"
+      # Optional: restrict to specific PG connection IDs, e.g. MCP_ALLOWED_DATABASES: "pg-sales,pg-analytics"
       ADMIN_UI_ENABLED: "false"
 
 networks:
