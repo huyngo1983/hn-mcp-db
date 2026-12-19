@@ -562,9 +562,17 @@ function renderGroupedLogs(tbody, logs) {
   }
 }
 
-export function renderLogs(logs, redisEnabled) {
+export function renderLogs(logs, redisEnabled, fileEnabled) {
   logsState.items = logs || [];
   logsState.redisEnabled = Boolean(redisEnabled);
+
+  const sourceSelect = el('logFilterSource');
+  if (sourceSelect) {
+    sourceSelect.classList.toggle('hidden', !logsState.redisEnabled);
+    if (!logsState.redisEnabled && fileEnabled) {
+      sourceSelect.value = 'file';
+    }
+  }
 
   el('logsDisabledNotice').classList.toggle('hidden', logsState.redisEnabled);
   const tbody = el('logsBody');
@@ -575,9 +583,10 @@ export function renderLogs(logs, redisEnabled) {
     const td = document.createElement('td');
     td.colSpan = 9;
     td.className = 'empty-cell';
-    td.textContent = logsState.redisEnabled
-      ? 'No query logs in the last 1 hour.'
-      : 'Redis logging is disabled.';
+    td.textContent =
+      logsState.redisEnabled || fileEnabled
+        ? 'No query logs found for the selected filters.'
+        : 'Query logging is disabled.';
     tr.appendChild(td);
     tbody.appendChild(tr);
     return;
@@ -590,28 +599,41 @@ export function renderLogs(logs, redisEnabled) {
   }
 }
 
+function buildLogsFilterParams(limit) {
+  const params = new URLSearchParams();
+  const sourceEl = el('logFilterSource');
+  const source = sourceEl && !sourceEl.classList.contains('hidden') ? sourceEl.value : '';
+  const provider = el('logFilterProvider').value;
+  const databaseId = el('logFilterDatabase').value;
+  const status = el('logFilterStatus').value;
+  const accountId = el('logFilterAccount').value.trim();
+  if (source) params.set('source', source);
+  if (provider) params.set('provider', provider);
+  if (databaseId) params.set('databaseId', databaseId);
+  if (status) params.set('status', status);
+  if (accountId) params.set('accountId', accountId);
+  if (limit) params.set('limit', String(limit));
+  return params;
+}
+
 export async function loadLogs(silent) {
   if (logsState.isLoading) return;
   logsState.isLoading = true;
   try {
-    const params = new URLSearchParams();
-    const provider = el('logFilterProvider').value;
-    const databaseId = el('logFilterDatabase').value;
-    const status = el('logFilterStatus').value;
-    const accountId = el('logFilterAccount').value.trim();
-    if (provider) params.set('provider', provider);
-    if (databaseId) params.set('databaseId', databaseId);
-    if (status) params.set('status', status);
-    if (accountId) params.set('accountId', accountId);
-    params.set('limit', '100');
-
+    const params = buildLogsFilterParams(100);
     const data = await apiFetch('/admin/api/logs?' + params.toString(), { method: 'GET' });
-    renderLogs(data.logs || [], Boolean(data.redisEnabled));
+    renderLogs(data.logs || [], Boolean(data.redisEnabled), Boolean(data.fileEnabled));
   } catch (err) {
     if (!silent) throw err;
   } finally {
     logsState.isLoading = false;
   }
+}
+
+function triggerLogsExport(format) {
+  const params = buildLogsFilterParams(5000);
+  params.set('format', format);
+  window.location.href = '/admin/api/logs/export?' + params.toString();
 }
 
 export function bindLogEvents() {
@@ -640,6 +662,11 @@ export function bindLogEvents() {
       })
       .catch((err) => showToast(err.message, 'err'));
   });
+  el('logsExportJsonBtn').addEventListener('click', () => triggerLogsExport('json'));
+  el('logsExportCsvBtn').addEventListener('click', () => triggerLogsExport('csv'));
+  el('logFilterSource').addEventListener('change', () =>
+    loadLogs().catch((err) => showToast(err.message, 'err')),
+  );
   el('logFilterProvider').addEventListener('change', () =>
     loadLogs().catch((err) => showToast(err.message, 'err')),
   );
@@ -651,7 +678,7 @@ export function bindLogEvents() {
   );
   el('logFilterAccount').addEventListener('input', () => loadLogs().catch(() => undefined));
   el('logsClearBtn').addEventListener('click', async () => {
-    if (!confirm('Clear all stored query logs in Redis?')) return;
+    if (!confirm('Clear stored query logs (Redis and persistent audit log file)?')) return;
     try {
       await apiFetch('/admin/api/logs', { method: 'DELETE' });
       await loadLogs();

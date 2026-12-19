@@ -14,8 +14,8 @@ services:
       - "3100"
     volumes:
       - ./data:/app/data
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+    # extra_hosts:
+    #   - "host.docker.internal:host-gateway"
     networks:
       - npm_proxy
     healthcheck:

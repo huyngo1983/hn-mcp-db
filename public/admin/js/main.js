@@ -13,12 +13,14 @@ import {
   syncDatabaseFilterOptions,
   syncLogsAutoRefresh,
 } from './logs.js';
+import { bindStatsEvents, loadStats } from './stats.js';
 
 const TAB_ROUTES = [
   { hash: '#api-keys', btnId: 'tabApiKeys', panelId: 'panelApiKeys' },
   { hash: '#oauth-clients', btnId: 'tabOAuthClients', panelId: 'panelOAuthClients' },
   { hash: '#databases', btnId: 'tabDatabases', panelId: 'panelDatabases' },
   { hash: '#logs', btnId: 'tabLogs', panelId: 'panelLogs' },
+  { hash: '#stats', btnId: 'tabStats', panelId: 'panelStats' },
 ];
 
 function showLogin(message) {
@@ -54,6 +56,9 @@ function switchTab(activeBtnId, updateHash = true) {
     syncLogsAutoRefresh();
   } else {
     stopLogsAutoRefresh();
+    if (target.btnId === 'tabStats') {
+      loadStats().catch((err) => showToast(err.message, 'err'));
+    }
   }
 }
 
@@ -80,6 +85,7 @@ setOnDatabasesUpdated(() => {
 bindAccountEvents();
 bindDatabaseEvents();
 bindLogEvents();
+bindStatsEvents();
 
 el('loginForm').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -141,6 +147,9 @@ el('refreshBtn').addEventListener('click', async () => {
     await loadAllData();
     if (!el('panelLogs').classList.contains('hidden')) {
       await loadLogs();
+    }
+    if (!el('panelStats').classList.contains('hidden')) {
+      await loadStats();
     }
     showToast('Reloaded accounts & databases from JSON files', 'ok');
     setTimeout(() => loadDatabases().catch(() => undefined), 1200);

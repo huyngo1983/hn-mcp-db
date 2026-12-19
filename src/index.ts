@@ -5,8 +5,10 @@ import { registerAdminRoutes } from './admin.js';
 import { loadDatabaseManager } from './db/index.js';
 import { setQueryLogSink } from './db/logger.js';
 import { loadAccountStore } from './lib/accounts.js';
+import { createAuditLogStore } from './lib/auditLogs.js';
 import { loadConfig } from './lib/config.js';
 import { createRedisCoordinator } from './lib/redis.js';
+import { createUsageStatsStore } from './lib/usageStats.js';
 import { escapeHtml, loadTextFileOrThrow, replaceTemplateToken } from './lib/utils.js';
 import { registerMcpRoutes } from './mcp/index.js';
 import { registerOAuthRoutes } from './oauth.js';
@@ -19,6 +21,8 @@ const databaseManager = loadDatabaseManager(
   config.allowedDatabases,
 );
 const redis = config.redis ? createRedisCoordinator(config.redis) : undefined;
+const auditLogStore = createAuditLogStore();
+const usageStatsStore = createUsageStatsStore();
 
 const landingPageTemplate = loadTextFileOrThrow(
   path.resolve(process.cwd(), 'data', 'landingPage.html'),
@@ -48,8 +52,15 @@ async function publishLocalDbStatuses(): Promise<void> {
   );
 }
 
+setQueryLogSink((entry) => {
+  auditLogStore.append(entry);
+  usageStatsStore.recordQueryLog(entry);
+  if (redis) {
+    return redis.appendQueryLog(entry);
+  }
+});
+
 if (redis) {
-  setQueryLogSink((entry) => redis.appendQueryLog(entry));
   accountStore.setOnChange(() => redis.publishReload({ scope: 'accounts' }));
 
   databaseManager.setOnChange(async (event) => {
@@ -125,11 +136,21 @@ if (config.mcpEnabled) {
     (allowedDatabases) => databaseManager.getScopedClients(allowedDatabases),
     accountStore,
     redis,
+    usageStatsStore,
   );
 }
 
 // Register Admin Management UI & APIs (/admin) when enabled
-registerAdminRoutes(app, config, accountStore, databaseManager, undefined, redis);
+registerAdminRoutes(
+  app,
+  config,
+  accountStore,
+  databaseManager,
+  undefined,
+  redis,
+  auditLogStore,
+  usageStatsStore,
+);
 
 // Health endpoint for VPS / Docker / Nginx checks
 app.get('/health', (_req: Request, res: Response) => {
@@ -273,8 +294,10 @@ async function shutdown(signal: string): Promise<void> {
     httpServer.close(() => resolve());
   });
 
+  setQueryLogSink(undefined);
+  usageStatsStore.flush();
+
   if (redis) {
-    setQueryLogSink(undefined);
     await Promise.all(
       databaseManager.getLocalAllowedConnectionIds().map((id) => redis.clearDbStatus(id)),
     );

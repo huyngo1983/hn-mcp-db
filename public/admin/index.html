@@ -52,7 +52,8 @@
       <button id="tabApiKeys" class="tab-btn active" type="button">API Keys</button>
       <button id="tabOAuthClients" class="tab-btn" type="button">OAuth Clients</button>
       <button id="tabDatabases" class="tab-btn" type="button">Databases</button>
-      <button id="tabLogs" class="tab-btn" type="button">Logs (1h)</button>
+      <button id="tabLogs" class="tab-btn" type="button">Logs</button>
+      <button id="tabStats" class="tab-btn" type="button">Usage Stats</button>
     </div>
 
     <!-- API Keys Tab -->
@@ -127,7 +128,7 @@
     <!-- Logs Tab -->
     <div id="panelLogs" class="panel hidden">
       <div class="panel-header">
-        <h2>Query Logs (Last 1 Hour)</h2>
+        <h2>Audit &amp; Query Logs</h2>
         <div class="logs-header-actions">
           <div class="logs-refresh-group">
             <select id="logsRefreshSelect" title="Auto-refresh interval">
@@ -142,13 +143,15 @@
             <input id="logsRefreshCustomSec" type="number" min="2" max="3600" value="10" class="hidden logs-sec-input" title="Auto-refresh interval in seconds (2–3600)" />
             <span id="logsRefreshStatus" class="logs-refresh-status mono hidden"></span>
           </div>
+          <button id="logsExportJsonBtn" class="btn-secondary" type="button">Export JSON</button>
+          <button id="logsExportCsvBtn" class="btn-secondary" type="button">Export CSV</button>
           <button id="logsRefreshBtn" class="btn-secondary" type="button">Refresh</button>
           <button id="logsClearBtn" class="btn-danger" type="button">Clear Logs</button>
         </div>
       </div>
       <div id="logsDisabledNotice" class="info-box hidden">
-        Redis is not configured (<code>REDIS_URL</code> is empty). Configure Redis to retain and inspect 1-hour query
-        logs across containers.
+        Redis is not configured (<code>REDIS_URL</code> is empty). Showing persistent file audit logs from
+        <code>data/audit-logs.jsonl</code>.
       </div>
       <div class="logs-toolbar">
         <div class="logs-mode-switch" role="group" aria-label="Logs view mode">
@@ -160,6 +163,10 @@
           <option value="20" selected>Gap ≤ 20s</option>
           <option value="30">Gap ≤ 30s</option>
           <option value="60">Gap ≤ 60s</option>
+        </select>
+        <select id="logFilterSource" title="Log storage source">
+          <option value="redis">Source: Redis (1h)</option>
+          <option value="file">Source: File (Persistent)</option>
         </select>
         <select id="logFilterProvider">
           <option value="">All Providers</option>
@@ -194,6 +201,115 @@
           </thead>
           <tbody id="logsBody"></tbody>
         </table>
+      </div>
+    </div>
+
+    <!-- Usage Stats Tab -->
+    <div id="panelStats" class="panel hidden">
+      <div class="panel-header">
+        <h2>MCP Tool Usage Statistics</h2>
+        <div class="logs-header-actions">
+          <button id="statsExportBtn" class="btn-secondary" type="button">Export JSON</button>
+          <button id="statsRefreshBtn" class="btn-secondary" type="button">Refresh</button>
+          <button id="statsResetBtn" class="btn-danger" type="button">Reset Stats</button>
+        </div>
+      </div>
+      <div id="statsMetaHint" class="summary-text mono stats-meta-hint">Stored in data/usage-stats.json</div>
+
+      <div id="statsKpiGrid" class="stats-kpi-grid">
+        <div class="stat-card">
+          <div class="stat-label">Total Calls</div>
+          <div id="statTotalCalls" class="stat-value mono">0</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Success Rate</div>
+          <div id="statSuccessRate" class="stat-value mono">-</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Errors</div>
+          <div id="statTotalErrors" class="stat-value mono">0</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Avg Duration</div>
+          <div id="statAvgDuration" class="stat-value mono">0ms</div>
+        </div>
+      </div>
+
+      <div class="stats-sections">
+        <div>
+          <h3 class="stats-section-title">By Tool / Operation</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Tool</th>
+                  <th>Calls</th>
+                  <th>OK</th>
+                  <th>Errors</th>
+                  <th>Avg Duration</th>
+                  <th>Last Used</th>
+                </tr>
+              </thead>
+              <tbody id="statsByToolBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div>
+          <h3 class="stats-section-title">By Database</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Database</th>
+                  <th>Provider</th>
+                  <th>Calls</th>
+                  <th>OK</th>
+                  <th>Errors</th>
+                  <th>Avg Duration</th>
+                  <th>Last Used</th>
+                </tr>
+              </thead>
+              <tbody id="statsByDbBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div>
+          <h3 class="stats-section-title">By Account</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Account ID</th>
+                  <th>Name</th>
+                  <th>Calls</th>
+                  <th>OK</th>
+                  <th>Errors</th>
+                  <th>Last Used</th>
+                </tr>
+              </thead>
+              <tbody id="statsByAccountBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div>
+          <h3 class="stats-section-title">Daily Activity (Recent 14 Days)</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date (UTC)</th>
+                  <th>Calls</th>
+                  <th>OK</th>
+                  <th>Errors</th>
+                </tr>
+              </thead>
+              <tbody id="statsByDayBody"></tbody>
+            </table>
+          </div>
+        </div>
       </div>
     </div>
   </section>
