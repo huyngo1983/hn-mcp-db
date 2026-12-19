@@ -18,6 +18,10 @@ import {
   AccountValidationError,
   type AccountStore,
 } from './lib/accounts.js';
+import {
+  formatAuditLogsAsCsv,
+  type AuditLogStore,
+} from './lib/auditLogs.js';
 import type { AppConfig } from './lib/config.js';
 import {
   generateUuid,
@@ -25,7 +29,8 @@ import {
   timingSafeEqualString,
   verifyHs256Jwt,
 } from './lib/crypto.js';
-import { QUERY_LOG_TTL_SECONDS, type RedisCoordinator } from './lib/redis.js';
+import { QUERY_LOG_TTL_SECONDS, type QueryLogEntry, type RedisCoordinator } from './lib/redis.js';
+import type { UsageStatsStore } from './lib/usageStats.js';
 import {
   asOptionalBoolean,
   asOptionalNullableString,
@@ -330,6 +335,8 @@ export function registerAdminRoutes(
   databaseManager: DatabaseManager,
   adminUiDir?: string,
   redis?: RedisCoordinator,
+  auditLogStore?: AuditLogStore,
+  usageStatsStore?: UsageStatsStore,
 ): void {
   if (!config.admin.enabled || !config.admin.password) {
     return;
@@ -720,18 +727,8 @@ export function registerAdminRoutes(
     },
   );
 
-  // 8. Query Logs (1-hour sliding window stored in Redis)
-  app.get('/admin/api/logs', requireAdminSession, async (req: Request, res: Response) => {
-    if (!redis) {
-      res.status(200).json({
-        redisEnabled: false,
-        ttlSeconds: QUERY_LOG_TTL_SECONDS,
-        count: 0,
-        logs: [],
-      });
-      return;
-    }
-
+  // 8. Query & Audit Logs (Redis 1h live window + persistent data/audit-logs.jsonl + CSV/JSON export)
+  const parseLogQueryParams = (req: Request, maxLimit: number, defaultLimit: number) => {
     const rawProvider = asOptionalString(req.query.provider)?.trim().toLowerCase();
     const provider: McpProvider | undefined =
       rawProvider === 'mssql' || rawProvider === 'mongo' || rawProvider === 'pg'
@@ -746,27 +743,137 @@ export function registerAdminRoutes(
 
     const accountId = asOptionalString(req.query.accountId)?.trim() || undefined;
     const rawLimit = asOptionalNumber(req.query.limit);
-    const limit = rawLimit !== undefined ? Math.max(1, Math.min(rawLimit, 500)) : 100;
+    const limit = rawLimit !== undefined ? Math.max(1, Math.min(rawLimit, maxLimit)) : defaultLimit;
 
-    const logs = await redis.getQueryLogs({
-      provider,
-      databaseId,
-      status,
-      accountId,
-      limit,
-    });
+    const rawSource = asOptionalString(req.query.source)?.trim().toLowerCase();
+    const source: 'redis' | 'file' =
+      rawSource === 'file'
+        ? 'file'
+        : rawSource === 'redis'
+          ? 'redis'
+          : redis
+            ? 'redis'
+            : 'file';
+
+    return { provider, databaseId, status, accountId, limit, source };
+  };
+
+  const fetchFilteredLogs = async (
+    params: ReturnType<typeof parseLogQueryParams>,
+  ): Promise<{ source: 'redis' | 'file'; logs: QueryLogEntry[] }> => {
+    if (params.source === 'file' && auditLogStore) {
+      return {
+        source: 'file',
+        logs: auditLogStore.query({
+          provider: params.provider,
+          databaseId: params.databaseId,
+          status: params.status,
+          accountId: params.accountId,
+          limit: params.limit,
+        }),
+      };
+    }
+
+    if (redis) {
+      return {
+        source: 'redis',
+        logs: await redis.getQueryLogs({
+          provider: params.provider,
+          databaseId: params.databaseId,
+          status: params.status,
+          accountId: params.accountId,
+          limit: params.limit,
+        }),
+      };
+    }
+
+    if (auditLogStore) {
+      return {
+        source: 'file',
+        logs: auditLogStore.query({
+          provider: params.provider,
+          databaseId: params.databaseId,
+          status: params.status,
+          accountId: params.accountId,
+          limit: params.limit,
+        }),
+      };
+    }
+
+    return { source: 'redis', logs: [] };
+  };
+
+  app.get('/admin/api/logs', requireAdminSession, async (req: Request, res: Response) => {
+    const params = parseLogQueryParams(req, 500, 100);
+    const { source, logs } = await fetchFilteredLogs(params);
 
     res.status(200).json({
-      redisEnabled: true,
+      redisEnabled: Boolean(redis),
+      fileEnabled: Boolean(auditLogStore),
+      source,
       ttlSeconds: QUERY_LOG_TTL_SECONDS,
       count: logs.length,
       logs,
     });
   });
 
-  app.delete('/admin/api/logs', requireAdminSession, async (_req: Request, res: Response) => {
-    if (redis) {
+  app.get('/admin/api/logs/export', requireAdminSession, async (req: Request, res: Response) => {
+    const params = parseLogQueryParams(req, 5000, 5000);
+    const rawFormat = asOptionalString(req.query.format)?.trim().toLowerCase();
+    const format: 'csv' | 'json' = rawFormat === 'csv' ? 'csv' : 'json';
+
+    const { source, logs } = await fetchFilteredLogs(params);
+    const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+    const filename = `hn-mcp-db-audit-logs-${source}-${stamp}.${format}`;
+
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    if (format === 'csv') {
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.status(200).send(formatAuditLogsAsCsv(logs));
+      return;
+    }
+
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.status(200).send(
+      `${JSON.stringify(
+        {
+          exportedAt: new Date().toISOString(),
+          source,
+          count: logs.length,
+          logs,
+        },
+        null,
+        2,
+      )}\n`,
+    );
+  });
+
+  app.delete('/admin/api/logs', requireAdminSession, async (req: Request, res: Response) => {
+    const scope = asOptionalString(req.query.scope)?.trim().toLowerCase() || 'all';
+    if (redis && scope !== 'file') {
       await redis.clearQueryLogs();
+    }
+    if (auditLogStore && scope !== 'redis') {
+      auditLogStore.clear();
+    }
+    res.status(204).end();
+  });
+
+  // 9. MCP Tool Usage Statistics (persisted to data/usage-stats.json)
+  app.get('/admin/api/stats', requireAdminSession, (_req: Request, res: Response) => {
+    if (!usageStatsStore) {
+      res.status(200).json({ enabled: false, stats: null });
+      return;
+    }
+    res.status(200).json({
+      enabled: true,
+      stats: usageStatsStore.getStats(),
+    });
+  });
+
+  app.delete('/admin/api/stats', requireAdminSession, (_req: Request, res: Response) => {
+    if (usageStatsStore) {
+      usageStatsStore.reset();
     }
     res.status(204).end();
   });

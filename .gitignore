@@ -12,3 +12,7 @@ data/accounts.json.tmp
 data/databases.json
 data/databases.json.tmp
 data/databases.v1.backup.json
+data/audit-logs.jsonl
+data/audit-logs.jsonl.tmp
+data/usage-stats.json
+data/usage-stats.json.tmp

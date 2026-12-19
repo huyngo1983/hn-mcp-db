@@ -7,10 +7,12 @@ import type { AccountStore } from '../lib/accounts.js';
 import type { AppConfig } from '../lib/config.js';
 import { isIpAllowed } from '../lib/ipFilter.js';
 import type { RedisCoordinator } from '../lib/redis.js';
+import type { UsageStatsStore } from '../lib/usageStats.js';
 import { getClientIp } from '../lib/utils.js';
 import { verifyAccessToken } from '../oauth.js';
 import {
   extractMcpRequestContext,
+  getMcpRequestContext,
   logMcpToolCall,
   runWithMcpRequestContext,
   type McpAuthInfo,
@@ -19,7 +21,11 @@ import { registerMongodbTools } from './mongodb.js';
 import { registerMssqlTools } from './mssql.js';
 import { registerPgTools } from './pg.js';
 
-export function createMcpServer(clients: ScopedMcpClients, redis?: RedisCoordinator): McpServer {
+export function createMcpServer(
+  clients: ScopedMcpClients,
+  redis?: RedisCoordinator,
+  usageStats?: UsageStatsStore,
+): McpServer {
   const server = new McpServer({
     name: 'database-mcp-server',
     version: '2.0.0',
@@ -45,10 +51,21 @@ export function createMcpServer(clients: ScopedMcpClients, redis?: RedisCoordina
         },
       },
       async ({ provider }) => {
+        const startedAt = Date.now();
         logMcpToolCall('mcp', 'list_databases', { provider });
         const filtered = provider
           ? clients.databases.filter((db) => db.provider === provider)
           : clients.databases;
+        if (usageStats) {
+          const ctx = getMcpRequestContext();
+          usageStats.record({
+            tool: 'mcp.list_databases',
+            accountId: ctx?.accountId,
+            accountName: ctx?.accountName,
+            status: 'ok',
+            durationMs: Date.now() - startedAt,
+          });
+        }
         return {
           content: [
             {
@@ -94,6 +111,7 @@ export function registerMcpRoutes(
   getScopedClients: (allowedDatabases?: readonly string[]) => ScopedMcpClients,
   accountStore: AccountStore,
   redis?: RedisCoordinator,
+  usageStats?: UsageStatsStore,
 ): void {
   // Bearer authentication + IP allowlist middleware for /mcp (supports API keys and OAuth access tokens)
   const authenticateMcpRequest: RequestHandler = (req, res, next) => {
@@ -204,7 +222,7 @@ export function registerMcpRoutes(
       allowedDatabases: [],
     };
     const scopedClients = getScopedClients(authInfo.allowedDatabases);
-    const mcpServer = createMcpServer(scopedClients, redis);
+    const mcpServer = createMcpServer(scopedClients, redis, usageStats);
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
     });

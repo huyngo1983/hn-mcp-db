@@ -827,3 +827,48 @@ textarea:focus {
   border-color: var(--danger-border);
   color: var(--danger-text);
 }
+
+/* Usage Stats */
+.stats-meta-hint {
+  margin-bottom: 14px;
+}
+
+.stats-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 14px;
+  margin-bottom: 22px;
+}
+
+.stat-card {
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px;
+}
+
+.stat-label {
+  font-size: 0.78rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 6px;
+}
+
+.stat-value {
+  font-size: 1.45rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.stats-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.stats-section-title {
+  margin: 0 0 10px;
+  font-size: 0.95rem;
+  color: #e2e8f0;
+}
