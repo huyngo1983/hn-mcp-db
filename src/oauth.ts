@@ -148,17 +148,10 @@ export function loadApprovalPageTemplate(
   return loadTextFileOrThrow(filePath, `Approval page HTML template not found at "${filePath}".`);
 }
 
-function buildAuthorizeCsp(redirectUri: string): string {
-  try {
-    const redirectOrigin = new URL(redirectUri).origin;
-    if (redirectOrigin && redirectOrigin !== 'null') {
-      return `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${redirectOrigin}`;
-    }
-  } catch {
-    // Fall back to 'self' only if redirectUri cannot be parsed
-  }
-  return "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'";
-}
+// Note: Omit `form-action` intentionally — Chromium enforces `form-action` across
+// multi-hop OAuth 302 redirect chains (e.g. oauth-redirect.googleusercontent.com -> gemini.google.com).
+// `form-action` does not fall back to `default-src`, so scripts/frames/fetches remain blocked.
+const AUTHORIZE_PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'";
 
 function renderApprovalPage(
   template: string,
@@ -371,7 +364,7 @@ export function registerOAuthRoutes(
 
     params.scope = validation.resolvedScope;
     setNoStoreHeaders(res);
-    res.setHeader('Content-Security-Policy', buildAuthorizeCsp(params.redirectUri));
+    res.setHeader('Content-Security-Policy', AUTHORIZE_PAGE_CSP);
     res.status(200).type('html').send(renderApprovalPage(template, params, validation.client.name));
   });
 
@@ -415,7 +408,7 @@ export function registerOAuthRoutes(
     const submittedPassword = asString(req.body?.password);
     if (!accountStore.verifyOAuthApprovalPassword(client, submittedPassword)) {
       setNoStoreHeaders(res);
-      res.setHeader('Content-Security-Policy', buildAuthorizeCsp(params.redirectUri));
+      res.setHeader('Content-Security-Policy', AUTHORIZE_PAGE_CSP);
       res
         .status(401)
         .type('html')
