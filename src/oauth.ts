@@ -148,6 +148,18 @@ export function loadApprovalPageTemplate(
   return loadTextFileOrThrow(filePath, `Approval page HTML template not found at "${filePath}".`);
 }
 
+function buildAuthorizeCsp(redirectUri: string): string {
+  try {
+    const redirectOrigin = new URL(redirectUri).origin;
+    if (redirectOrigin && redirectOrigin !== 'null') {
+      return `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${redirectOrigin}`;
+    }
+  } catch {
+    // Fall back to 'self' only if redirectUri cannot be parsed
+  }
+  return "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'";
+}
+
 function renderApprovalPage(
   template: string,
   params: AuthorizeParams,
@@ -359,7 +371,7 @@ export function registerOAuthRoutes(
 
     params.scope = validation.resolvedScope;
     setNoStoreHeaders(res);
-    res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'");
+    res.setHeader('Content-Security-Policy', buildAuthorizeCsp(params.redirectUri));
     res.status(200).type('html').send(renderApprovalPage(template, params, validation.client.name));
   });
 
@@ -403,7 +415,7 @@ export function registerOAuthRoutes(
     const submittedPassword = asString(req.body?.password);
     if (!accountStore.verifyOAuthApprovalPassword(client, submittedPassword)) {
       setNoStoreHeaders(res);
-      res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'");
+      res.setHeader('Content-Security-Policy', buildAuthorizeCsp(params.redirectUri));
       res
         .status(401)
         .type('html')
