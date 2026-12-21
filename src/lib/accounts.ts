@@ -190,26 +190,73 @@ export const OAuthClientAccountSchema = z.object({
     .min(1, 'OAuth client scopes must contain at least one scope')
     .optional()
     .default(['mcp:read']),
-  accessTokenTtlSeconds: z
+  accessTokenTtlSeconds: z.preprocess(
+    (val) => (val === null ? 0 : val),
+    z
+      .number()
+      .int('accessTokenTtlSeconds must be an integer')
+      .refine(
+        (v) =>
+          v === 0 || (v >= MIN_ACCESS_TOKEN_TTL_SECONDS && v <= MAX_ACCESS_TOKEN_TTL_SECONDS),
+        {
+          message: `accessTokenTtlSeconds must be 0 (never expires) or between ${MIN_ACCESS_TOKEN_TTL_SECONDS} and ${MAX_ACCESS_TOKEN_TTL_SECONDS} seconds`,
+        },
+      )
+      .optional()
+      .default(DEFAULT_ACCESS_TOKEN_TTL_SECONDS),
+  ),
+  refreshTokenTtlSeconds: z.preprocess(
+    (val) => (val === null ? 0 : val),
+    z
+      .number()
+      .int('refreshTokenTtlSeconds must be an integer')
+      .refine(
+        (v) =>
+          v === 0 || (v >= MIN_REFRESH_TOKEN_TTL_SECONDS && v <= MAX_REFRESH_TOKEN_TTL_SECONDS),
+        {
+          message: `refreshTokenTtlSeconds must be 0 (never expires) or between ${MIN_REFRESH_TOKEN_TTL_SECONDS} and ${MAX_REFRESH_TOKEN_TTL_SECONDS} seconds`,
+        },
+      )
+      .optional()
+      .default(DEFAULT_REFRESH_TOKEN_TTL_SECONDS),
+  ),
+  tokenVersion: z
     .number()
-    .int('accessTokenTtlSeconds must be an integer')
-    .min(MIN_ACCESS_TOKEN_TTL_SECONDS, `accessTokenTtlSeconds must be at least ${MIN_ACCESS_TOKEN_TTL_SECONDS} seconds`)
-    .max(MAX_ACCESS_TOKEN_TTL_SECONDS, `accessTokenTtlSeconds must be at most ${MAX_ACCESS_TOKEN_TTL_SECONDS} seconds`)
+    .int('tokenVersion must be an integer')
+    .min(1, 'tokenVersion must be at least 1')
     .optional()
-    .default(DEFAULT_ACCESS_TOKEN_TTL_SECONDS),
-  refreshTokenTtlSeconds: z
-    .number()
-    .int('refreshTokenTtlSeconds must be an integer')
-    .min(MIN_REFRESH_TOKEN_TTL_SECONDS, `refreshTokenTtlSeconds must be at least ${MIN_REFRESH_TOKEN_TTL_SECONDS} seconds`)
-    .max(MAX_REFRESH_TOKEN_TTL_SECONDS, `refreshTokenTtlSeconds must be at most ${MAX_REFRESH_TOKEN_TTL_SECONDS} seconds`)
+    .default(1),
+  tokensRevokedAt: z
+    .string()
+    .trim()
+    .refine((v) => !Number.isNaN(Date.parse(v)), {
+      message: 'tokensRevokedAt must be a valid ISO-8601 date string',
+    })
+    .nullable()
     .optional()
-    .default(DEFAULT_REFRESH_TOKEN_TTL_SECONDS),
+    .default(null),
   allowedDatabases: allowedDatabasesSchema,
   allowedIps: allowedIpsSchema,
   logs: z.array(OAuthClientAuthLogSchema).optional().default([]),
-}).refine((client) => client.refreshTokenTtlSeconds >= client.accessTokenTtlSeconds, {
-  path: ['refreshTokenTtlSeconds'],
-  message: 'refreshTokenTtlSeconds must be greater than or equal to accessTokenTtlSeconds',
+}).superRefine((client, ctx) => {
+  if (client.refreshTokenTtlSeconds === 0) {
+    return;
+  }
+  if (client.accessTokenTtlSeconds === 0) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['refreshTokenTtlSeconds'],
+      message: 'refreshTokenTtlSeconds must be 0 (never expires) when accessTokenTtlSeconds is 0',
+    });
+    return;
+  }
+  if (client.refreshTokenTtlSeconds < client.accessTokenTtlSeconds) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['refreshTokenTtlSeconds'],
+      message: 'refreshTokenTtlSeconds must be greater than or equal to accessTokenTtlSeconds',
+    });
+  }
 });
 
 export const AccountsDataSchema = z.object({
@@ -241,6 +288,8 @@ export interface MaskedOAuthClientAccount {
   scopes: string[];
   accessTokenTtlSeconds: number;
   refreshTokenTtlSeconds: number;
+  tokenVersion: number;
+  tokensRevokedAt: string | null;
   allowedDatabases: string[];
   allowedIps: string[];
   logs: OAuthClientAuthLog[];
@@ -480,6 +529,8 @@ export class AccountStore {
         scopes: [...client.scopes],
         accessTokenTtlSeconds: client.accessTokenTtlSeconds,
         refreshTokenTtlSeconds: client.refreshTokenTtlSeconds,
+        tokenVersion: client.tokenVersion,
+        tokensRevokedAt: client.tokensRevokedAt,
         allowedDatabases: [...client.allowedDatabases],
         allowedIps: [...client.allowedIps],
         logs: client.logs.map((entry) => ({ ...entry })),
@@ -651,6 +702,8 @@ export class AccountStore {
         scopes: input.scopes && input.scopes.length > 0 ? input.scopes : ['mcp:read'],
         accessTokenTtlSeconds: input.accessTokenTtlSeconds ?? DEFAULT_ACCESS_TOKEN_TTL_SECONDS,
         refreshTokenTtlSeconds: input.refreshTokenTtlSeconds ?? DEFAULT_REFRESH_TOKEN_TTL_SECONDS,
+        tokenVersion: 1,
+        tokensRevokedAt: null,
         allowedDatabases: input.allowedDatabases ?? [],
         allowedIps: input.allowedIps ?? [],
         logs: [],
@@ -722,6 +775,8 @@ export class AccountStore {
           patch.refreshTokenTtlSeconds !== undefined
             ? patch.refreshTokenTtlSeconds
             : existing.refreshTokenTtlSeconds,
+        tokenVersion: existing.tokenVersion,
+        tokensRevokedAt: existing.tokensRevokedAt,
         allowedDatabases:
           patch.allowedDatabases !== undefined ? patch.allowedDatabases : existing.allowedDatabases,
         allowedIps: patch.allowedIps !== undefined ? patch.allowedIps : existing.allowedIps,
@@ -745,6 +800,8 @@ export class AccountStore {
             scopes: [...candidate.data.scopes],
             accessTokenTtlSeconds: candidate.data.accessTokenTtlSeconds,
             refreshTokenTtlSeconds: candidate.data.refreshTokenTtlSeconds,
+            tokenVersion: candidate.data.tokenVersion,
+            tokensRevokedAt: candidate.data.tokensRevokedAt,
             allowedDatabases: [...candidate.data.allowedDatabases],
             allowedIps: [...candidate.data.allowedIps],
             logs: candidate.data.logs.map((entry) => ({ ...entry })),
@@ -823,6 +880,43 @@ export class AccountStore {
       const msg = err instanceof Error ? err.message : String(err);
       console.warn(`[Auth] Could not persist OAuth auth log for "${trimmedClientId}" (${msg}).`);
     }
+  }
+
+  async revokeOAuthClientTokens(clientId: string): Promise<{ client: MaskedOAuthClientAccount }> {
+    return this.enqueueWrite((draft) => {
+      const index = draft.oauthClients.findIndex((item) => item.clientId === clientId);
+      if (index === -1) {
+        throw new AccountNotFoundError(`OAuth client "${clientId}" was not found.`);
+      }
+      const existing = draft.oauthClients[index];
+      const updated: OAuthClientAccount = {
+        ...existing,
+        tokenVersion: existing.tokenVersion + 1,
+        tokensRevokedAt: new Date().toISOString(),
+      };
+      draft.oauthClients[index] = updated;
+      return {
+        nextData: draft,
+        result: {
+          client: {
+            clientId: updated.clientId,
+            name: updated.name,
+            hasClientSecret: Boolean(updated.clientSecret),
+            clientSecretMasked: updated.clientSecret ? maskSecret(updated.clientSecret) : null,
+            enabled: updated.enabled,
+            redirectUris: [...updated.redirectUris],
+            scopes: [...updated.scopes],
+            accessTokenTtlSeconds: updated.accessTokenTtlSeconds,
+            refreshTokenTtlSeconds: updated.refreshTokenTtlSeconds,
+            tokenVersion: updated.tokenVersion,
+            tokensRevokedAt: updated.tokensRevokedAt,
+            allowedDatabases: [...updated.allowedDatabases],
+            allowedIps: [...updated.allowedIps],
+            logs: updated.logs.map((entry) => ({ ...entry })),
+          },
+        },
+      };
+    });
   }
 
   async clearOAuthClientLogs(clientId: string): Promise<void> {

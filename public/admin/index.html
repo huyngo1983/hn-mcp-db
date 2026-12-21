@@ -408,13 +408,13 @@
         <div class="grid-2">
           <div class="field">
             <label for="ocAccessTokenTtl">Access Token TTL (seconds)</label>
-            <input id="ocAccessTokenTtl" type="number" min="60" max="2592000" step="1" value="3600" />
-            <div class="field-hint">Default: 3600 (1h). Range: 60–2592000.</div>
+            <input id="ocAccessTokenTtl" type="number" min="0" max="2592000" step="1" value="3600" />
+            <div class="field-hint">Default: 3600 (1h). 0 = never expires, or 60–2592000.</div>
           </div>
           <div class="field">
             <label for="ocRefreshTokenTtl">Refresh Token TTL (seconds)</label>
-            <input id="ocRefreshTokenTtl" type="number" min="300" max="31536000" step="1" value="2592000" />
-            <div class="field-hint">Default: 2592000 (30d). Must be ≥ Access TTL.</div>
+            <input id="ocRefreshTokenTtl" type="number" min="0" max="31536000" step="1" value="2592000" />
+            <div class="field-hint">Default: 2592000 (30d). 0 = never expires, or 300–31536000.</div>
           </div>
         </div>
         <div class="field">

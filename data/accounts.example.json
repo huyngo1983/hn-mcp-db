@@ -25,6 +25,8 @@
       ],
       "accessTokenTtlSeconds": 3600,
       "refreshTokenTtlSeconds": 2592000,
+      "tokenVersion": 1,
+      "tokensRevokedAt": null,
       "allowedDatabases": [],
       "allowedIps": [],
       "logs": []

@@ -631,6 +631,19 @@ export function registerAdminRoutes(
     },
   );
 
+  app.post(
+    '/admin/api/oauth-clients/:clientId/revoke-tokens',
+    requireAdminSession,
+    async (req: Request, res: Response) => {
+      try {
+        const result = await accountStore.revokeOAuthClientTokens(String(req.params.clientId));
+        res.status(200).json(result);
+      } catch (error) {
+        handleAdminError(res, error);
+      }
+    },
+  );
+
   app.delete(
     '/admin/api/oauth-clients/:clientId/logs',
     requireAdminSession,

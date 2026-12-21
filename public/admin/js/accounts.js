@@ -221,7 +221,8 @@ export function renderApiKeys() {
 
 function formatTtlShort(seconds) {
   const s = Number(seconds);
-  if (!Number.isFinite(s) || s <= 0) return '-';
+  if (!Number.isFinite(s) || s < 0) return '-';
+  if (s === 0) return 'Never';
   if (s >= 86400 && s % 86400 === 0) return s / 86400 + 'd';
   if (s >= 3600 && s % 3600 === 0) return s / 3600 + 'h';
   if (s >= 60 && s % 60 === 0) return s / 60 + 'm';
@@ -250,8 +251,15 @@ function buildOAuthLogsDetailRow(client) {
   const meta = document.createElement('div');
   meta.className = 'log-detail-meta mono';
   const metaLabel = document.createElement('span');
+  const tokenVer = typeof client.tokenVersion === 'number' ? client.tokenVersion : 1;
   metaLabel.textContent =
-    'Auth Logs for ' + client.clientId + ' (' + logs.length + ' recorded, max 50)';
+    'Auth Logs for ' +
+    client.clientId +
+    ' (' +
+    logs.length +
+    ' recorded, max 50)  ·  Token v' +
+    tokenVer +
+    (client.tokensRevokedAt ? '  ·  Last revoked: ' + formatAuthLogTimestamp(client.tokensRevokedAt) : '');
   meta.appendChild(metaLabel);
   header.appendChild(meta);
 
@@ -390,12 +398,18 @@ export function renderOAuthClients() {
         client.hasClientSecret ? 'badge-info' : 'badge-warn',
       ),
     );
-    const accessTtl = client.accessTokenTtlSeconds ?? 3600;
-    const refreshTtl = client.refreshTokenTtlSeconds ?? 2592000;
+    const accessTtl =
+      typeof client.accessTokenTtlSeconds === 'number' ? client.accessTokenTtlSeconds : 3600;
+    const refreshTtl =
+      typeof client.refreshTokenTtlSeconds === 'number' ? client.refreshTokenTtlSeconds : 2592000;
     const ttlDiv = document.createElement('div');
     ttlDiv.className = 'log-ua-sub mono';
     ttlDiv.textContent = 'TTL: ' + formatTtlShort(accessTtl) + ' / ' + formatTtlShort(refreshTtl);
-    ttlDiv.title = 'Access: ' + accessTtl + 's, Refresh: ' + refreshTtl + 's';
+    ttlDiv.title =
+      'Access: ' +
+      (accessTtl === 0 ? 'Never expires' : accessTtl + 's') +
+      ', Refresh: ' +
+      (refreshTtl === 0 ? 'Never expires' : refreshTtl + 's');
     tdType.appendChild(ttlDiv);
 
     const tdDbs = renderAllowedDatabasesCell(client.allowedDatabases);
@@ -442,13 +456,19 @@ export function renderOAuthClients() {
     editBtn.textContent = 'Edit';
     editBtn.addEventListener('click', () => openOAuthModal(client));
 
+    const revokeBtn = document.createElement('button');
+    revokeBtn.type = 'button';
+    revokeBtn.className = 'btn-secondary btn-sm';
+    revokeBtn.textContent = 'Revoke Tokens';
+    revokeBtn.addEventListener('click', () => revokeOAuthClientTokens(client));
+
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
     delBtn.className = 'btn-danger btn-sm';
     delBtn.textContent = 'Delete';
     delBtn.addEventListener('click', () => deleteOAuthClient(client));
 
-    actions.append(toggleBtn, editBtn, delBtn);
+    actions.append(toggleBtn, editBtn, revokeBtn, delBtn);
     tdActions.appendChild(actions);
 
     tr.append(tdId, tdName, tdType, tdDbs, tdIps, tdRedirects, tdScopes, tdStatus, tdLogs, tdActions);
@@ -540,6 +560,28 @@ async function toggleOAuthClient(client) {
   }
 }
 
+async function revokeOAuthClientTokens(client) {
+  if (
+    !confirm(
+      'Revoke all active access & refresh tokens for OAuth client "' +
+        client.clientId +
+        '"? The user will need to sign in again.',
+    )
+  ) {
+    return;
+  }
+  try {
+    await apiFetch(
+      '/admin/api/oauth-clients/' + encodeURIComponent(client.clientId) + '/revoke-tokens',
+      { method: 'POST' },
+    );
+    await loadAccounts();
+    showToast('Revoked all tokens for "' + client.clientId + '"', 'ok');
+  } catch (err) {
+    showToast(err.message, 'err');
+  }
+}
+
 async function clearOAuthClientLogs(client) {
   if (!confirm('Clear all authentication logs for OAuth client "' + client.clientId + '"?')) {
     return;
@@ -620,10 +662,14 @@ function openOAuthModal(client) {
   el('ocRedirectUris').value = client ? client.redirectUris.join('\n') : '';
   el('ocScopes').value = client ? client.scopes.join(', ') : 'mcp:read';
   el('ocAccessTokenTtl').value = String(
-    client && client.accessTokenTtlSeconds ? client.accessTokenTtlSeconds : 3600,
+    client && typeof client.accessTokenTtlSeconds === 'number'
+      ? client.accessTokenTtlSeconds
+      : 3600,
   );
   el('ocRefreshTokenTtl').value = String(
-    client && client.refreshTokenTtlSeconds ? client.refreshTokenTtlSeconds : 2592000,
+    client && typeof client.refreshTokenTtlSeconds === 'number'
+      ? client.refreshTokenTtlSeconds
+      : 2592000,
   );
   el('ocEnabled').checked = client ? client.enabled : true;
 

@@ -8,7 +8,7 @@ Follow these rules whenever modifying or extending this repository.
 
 ## 1. Communication & Workflow
 - **Always respond in English**, even if the user includes Vietnamese phrases for explanation, unless the user explicitly asks to translate to Vietnamese.
-- For major features or architectural changes, write a reviewable plan in `docs/` before implementing when requested.
+- For major features or architectural changes, write a reviewable plan in `docs/NN-<topic>-plan.md` (numbered sequentially in implementation order) before implementing when requested.
 - **Never run `git commit` or `git push`** unless explicitly asked by the user.
 
 ---
@@ -52,7 +52,7 @@ hn-mcp-db/
 │       └── pg.ts         # pg_* MCP tools
 ├── data/                 # Runtime JSON configs (git-ignored) + *.example.json + HTML templates
 ├── docs/                 # Architecture & feature plans
-└── skills/               # Reusable agent skill templates (hn-sql.md, hn-pg.md, hn-mongo.md)
+└── skill-templates/               # Reusable agent skill templates (hn-sql.md, hn-pg.md, hn-mongo.md)
 ```
 
 ### Placement Rules
@@ -86,7 +86,7 @@ hn-mcp-db/
 - **Admin UI safety**:
   - Zero external CDN dependencies (self-contained dark-theme HTML/CSS/JS).
   - Always populate dynamic values in the DOM with `textContent` (never `innerHTML` with untrusted data) to preserve XSS safety under CSP.
-- **Skill templates (`skills/*.md`)**:
+- **Skill templates (`skill-templates/*.md`)**:
   - Force provider tool prefixes using allowlist phrasing (*"Use only `<prefix>_*` tools... never fall back to tools with any other prefix"*) rather than listing other providers, so adding new providers never requires editing existing templates.
 
 ---
@@ -98,7 +98,7 @@ When adding a new provider (e.g., MySQL):
 3. Register `<provider>_*` MCP tools in `src/mcp/<provider>.ts` and mount in `src/mcp/index.ts`.
 4. Add provider alias to `MCP_ALLOWED_PROVIDERS` in `src/lib/config.ts` and `ALL_PROVIDERS` in `src/index.ts`.
 5. Add Admin API routes in `src/admin.ts` and UI controls in `data/adminPage.html`.
-6. Update `data/databases.example.json` and add a matching template in `skills/hn-<provider>.md`.
+6. Update `data/databases.example.json` and add a matching template in `skill-templates/hn-<provider>.md`.
 
 ---
 

@@ -118,7 +118,7 @@ Key environment variables in `.env`:
 API keys and OAuth clients are stored in `data/accounts.json` (git-ignored):
 
 - **`apiKeys[]`**: `{ id, name, key, enabled, expiresAt, allowedDatabases, allowedIps }`
-- **`oauthClients[]`**: `{ clientId, clientSecret, name, approvalPassword, enabled, redirectUris, scopes, accessTokenTtlSeconds, refreshTokenTtlSeconds, allowedDatabases, allowedIps, logs }`
+- **`oauthClients[]`**: `{ clientId, clientSecret, name, approvalPassword, enabled, redirectUris, scopes, accessTokenTtlSeconds, refreshTokenTtlSeconds, tokenVersion, tokensRevokedAt, allowedDatabases, allowedIps, logs }` (`0` = never expires; increment `tokenVersion` via **Revoke Tokens** in `/admin` to invalidate active tokens)
   - Leave `clientSecret: null` for public PKCE clients, or set a string for confidential clients.
   - Each OAuth client has its own `approvalPassword` entered on `/oauth/authorize` (`data/oauthApprovedPage.html`).
   - Leave `allowedDatabases: []` to allow all enabled databases, or list specific connection IDs.

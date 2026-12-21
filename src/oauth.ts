@@ -2,7 +2,6 @@ import path from 'node:path';
 import type { Express, Request, Response } from 'express';
 import {
   DEFAULT_ACCESS_TOKEN_TTL_SECONDS,
-  DEFAULT_REFRESH_TOKEN_TTL_SECONDS,
   isValidRedirectUri,
   type AccountStore,
   type OAuthClientAccount,
@@ -45,7 +44,8 @@ export interface OAuthTokenPayload {
   scope: string;
   type: OAuthTokenType;
   iat: number;
-  exp: number;
+  exp?: number;
+  ver?: number;
   jti: string;
 }
 
@@ -88,8 +88,8 @@ export function verifyOAuthToken(
   if (
     payload.type !== expectedType ||
     payload.iss !== config.publicUrl ||
-    typeof payload.exp !== 'number' ||
     typeof payload.iat !== 'number' ||
+    !Number.isFinite(payload.iat) ||
     typeof payload.client_id !== 'string' ||
     typeof payload.sub !== 'string' ||
     typeof payload.scope !== 'string' ||
@@ -99,12 +99,37 @@ export function verifyOAuthToken(
     return null;
   }
 
-  const nowSeconds = Math.floor(Date.now() / 1000);
-  if (payload.exp <= nowSeconds) {
+  if (
+    payload.ver !== undefined &&
+    (typeof payload.ver !== 'number' || !Number.isInteger(payload.ver) || payload.ver < 1)
+  ) {
     return null;
   }
 
   return payload as OAuthTokenPayload;
+}
+
+/**
+ * Evaluates a verified OAuth token against the live client's tokenVersion and TTL settings.
+ * Ignores jwt.exp so TTL updates (including 0 = never expires) and revocations apply immediately.
+ */
+export function evaluateOAuthTokenForClient(
+  payload: OAuthTokenPayload,
+  client: Pick<OAuthClientAccount, 'tokenVersion' | 'accessTokenTtlSeconds' | 'refreshTokenTtlSeconds'>,
+  nowSeconds = Math.floor(Date.now() / 1000),
+): { valid: true } | { valid: false; reason: 'revoked' | 'expired' } {
+  const tokenVer = typeof payload.ver === 'number' ? payload.ver : 1;
+  if (tokenVer !== client.tokenVersion) {
+    return { valid: false, reason: 'revoked' };
+  }
+
+  const ttlSeconds =
+    payload.type === 'access' ? client.accessTokenTtlSeconds : client.refreshTokenTtlSeconds;
+  if (ttlSeconds > 0 && nowSeconds >= payload.iat + ttlSeconds) {
+    return { valid: false, reason: 'expired' };
+  }
+
+  return { valid: true };
 }
 
 export function verifyAccessToken(
@@ -195,21 +220,21 @@ function issueTokens(
   clientId: string,
   scope: string,
   resource: string,
-  ttl?: {
+  options?: {
     accessTokenTtlSeconds?: number;
-    refreshTokenTtlSeconds?: number;
+    tokenVersion?: number;
   },
 ): {
   access_token: string;
   token_type: 'Bearer';
-  expires_in: number;
+  expires_in?: number;
   refresh_token: string;
   scope: string;
 } {
   const nowSeconds = Math.floor(Date.now() / 1000);
   const audience = resource || `${config.publicUrl}/mcp`;
-  const accessTtlSeconds = ttl?.accessTokenTtlSeconds ?? DEFAULT_ACCESS_TOKEN_TTL_SECONDS;
-  const refreshTtlSeconds = ttl?.refreshTokenTtlSeconds ?? DEFAULT_REFRESH_TOKEN_TTL_SECONDS;
+  const accessTtlSeconds = options?.accessTokenTtlSeconds ?? DEFAULT_ACCESS_TOKEN_TTL_SECONDS;
+  const tokenVersion = options?.tokenVersion ?? 1;
 
   const accessPayload: OAuthTokenPayload = {
     iss: config.publicUrl,
@@ -219,7 +244,7 @@ function issueTokens(
     scope,
     type: 'access',
     iat: nowSeconds,
-    exp: nowSeconds + accessTtlSeconds,
+    ver: tokenVersion,
     jti: generateUuid(),
   };
 
@@ -231,14 +256,14 @@ function issueTokens(
     scope,
     type: 'refresh',
     iat: nowSeconds,
-    exp: nowSeconds + refreshTtlSeconds,
+    ver: tokenVersion,
     jti: generateUuid(),
   };
 
   return {
     access_token: signHs256Jwt(accessPayload, config.tokenSecret),
     token_type: 'Bearer',
-    expires_in: accessTtlSeconds,
+    ...(accessTtlSeconds > 0 ? { expires_in: accessTtlSeconds } : {}),
     refresh_token: signHs256Jwt(refreshPayload, config.tokenSecret),
     scope,
   };
@@ -627,7 +652,7 @@ export function registerOAuthRoutes(
 
       const tokenResponse = issueTokens(config, record.clientId, record.scope, record.resource, {
         accessTokenTtlSeconds: client.accessTokenTtlSeconds,
-        refreshTokenTtlSeconds: client.refreshTokenTtlSeconds,
+        tokenVersion: client.tokenVersion,
       });
       res.status(200).json(tokenResponse);
       return;
@@ -649,6 +674,25 @@ export function registerOAuthRoutes(
       const client = accountStore.findOAuthClient(payload.client_id);
       if (!client) {
         sendOAuthError(res, 401, 'invalid_client', 'Client is unknown or disabled.');
+        return;
+      }
+
+      const tokenStatus = evaluateOAuthTokenForClient(payload, client);
+      if (!tokenStatus.valid) {
+        await recordClientAuthLog(req, client.clientId, {
+          event: 'refresh',
+          status: 'failed',
+          scope: payload.scope,
+          reason: tokenStatus.reason === 'revoked' ? 'Refresh token revoked' : 'Refresh token expired',
+        });
+        sendOAuthError(
+          res,
+          400,
+          'invalid_grant',
+          tokenStatus.reason === 'revoked'
+            ? 'Refresh token has been revoked.'
+            : 'Refresh token is expired.',
+        );
         return;
       }
 
@@ -709,7 +753,7 @@ export function registerOAuthRoutes(
 
       const tokenResponse = issueTokens(config, payload.client_id, requestedScope, payload.aud, {
         accessTokenTtlSeconds: client.accessTokenTtlSeconds,
-        refreshTokenTtlSeconds: client.refreshTokenTtlSeconds,
+        tokenVersion: client.tokenVersion,
       });
       res.status(200).json(tokenResponse);
       return;

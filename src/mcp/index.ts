@@ -9,7 +9,7 @@ import { isIpAllowed } from '../lib/ipFilter.js';
 import type { RedisCoordinator } from '../lib/redis.js';
 import type { UsageStatsStore } from '../lib/usageStats.js';
 import { getClientIp } from '../lib/utils.js';
-import { verifyAccessToken } from '../oauth.js';
+import { evaluateOAuthTokenForClient, verifyAccessToken } from '../oauth.js';
 import {
   extractMcpRequestContext,
   getMcpRequestContext,
@@ -166,6 +166,19 @@ export function registerMcpRoutes(
     if (oauthPayload) {
       const oauthClient = accountStore.findOAuthClient(oauthPayload.client_id);
       if (oauthClient) {
+        const tokenStatus = evaluateOAuthTokenForClient(oauthPayload, oauthClient);
+        if (!tokenStatus.valid) {
+          res.setHeader('WWW-Authenticate', wwwAuthenticateHeader);
+          res.status(401).json({
+            error: 'invalid_token',
+            error_description:
+              tokenStatus.reason === 'revoked'
+                ? 'Bearer token has been revoked.'
+                : 'Bearer token is expired.',
+          });
+          return;
+        }
+
         if (!isIpAllowed(clientIp, oauthClient.allowedIps)) {
           console.warn(
             `[Auth] IP blocked for OAuth client "${oauthClient.clientId}" from ${clientIp}`,
