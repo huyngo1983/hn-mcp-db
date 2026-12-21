@@ -14,7 +14,8 @@ export const state = {
 
 export const logsState = {
   items: [],
-  redisEnabled: true,
+  availableDates: [],
+  selectedDate: '',
   mode: 'normal',
   gapSec: 20,
   expandedNormalIds: new Set(),

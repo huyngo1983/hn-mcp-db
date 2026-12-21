@@ -1,5 +1,5 @@
 import { generateUuid } from '../lib/crypto.js';
-import type { QueryLogEntry } from '../lib/redis.js';
+import type { QueryLogEntry } from '../lib/auditLogs.js';
 import { getMcpRequestContext } from '../mcp/context.js';
 
 export type DbLogProvider = 'mssql' | 'mongo' | 'pg';
@@ -32,7 +32,7 @@ function emitToSink(entry: QueryLogEntry): void {
 
 /**
  * Executes a database operation and logs the executed query/parameters, caller account,
- * duration, and row/document count (or error) to stdout/stderr and optional Redis sink.
+ * duration, and row/document count (or error) to stdout/stderr and optional query log sink.
  */
 export async function executeWithQueryLog<T>(
   meta: QueryLogMeta<T>,

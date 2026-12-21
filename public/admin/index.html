@@ -149,10 +149,7 @@
           <button id="logsClearBtn" class="btn-danger" type="button">Clear Logs</button>
         </div>
       </div>
-      <div id="logsDisabledNotice" class="info-box hidden">
-        Redis is not configured (<code>REDIS_URL</code> is empty). Showing persistent file audit logs from
-        <code>data/audit-logs.jsonl</code>.
-      </div>
+      <div id="logsMetaHint" class="summary-text mono stats-meta-hint">Stored daily in data/logs/logs-YYYY-MM-DD.json</div>
       <div class="logs-toolbar">
         <div class="logs-mode-switch" role="group" aria-label="Logs view mode">
           <button id="logsModeNormalBtn" type="button" class="logs-mode-btn active">Normal</button>
@@ -164,9 +161,8 @@
           <option value="30">Gap ≤ 30s</option>
           <option value="60">Gap ≤ 60s</option>
         </select>
-        <select id="logFilterSource" title="Log storage source">
-          <option value="redis">Source: Redis (1h)</option>
-          <option value="file">Source: File (Persistent)</option>
+        <select id="logFilterDate" title="Filter logs by date (UTC)">
+          <option value="">All Dates</option>
         </select>
         <select id="logFilterProvider">
           <option value="">All Providers</option>

@@ -28,7 +28,7 @@ A read-only, multi-database MCP Server (**Microsoft SQL Server**, **MongoDB**, a
   - **Self-hosted OAuth 2.1 + PKCE (`S256`)** for Gemini Web App and AI clients supporting MCP Authorization (per-client `approvalPassword`, optional `clientSecret`, and `HMAC-SHA256` tokens).
   - **API Keys (`apiKeys[]`)** verified with `crypto.timingSafeEqual` (convenient for Antigravity, Cursor, VS Code, and `curl` testing), supporting enable/disable and optional expiration.
   - **Per-Account `allowedDatabases` & `allowedIps`**: Scope each API Key or OAuth Client to specific database IDs (`[]` = all) and IPv4/IPv6/CIDR allowlists (`[]` = any IP, enforced on `/mcp` and `/oauth/token`).
-- **Modular Admin Management UI (`/admin` in `public/admin/`)**: Native ES Modules dark-theme UI with strict CSP (`script-src 'self'; style-src 'self'`), authenticated via `ADMIN_PASSWORD` in `.env` for managing `data/accounts.json`, `data/databases.json` (full CRUD + Test Connection), and 1-hour Redis query logs.
+- **Modular Admin Management UI (`/admin` in `public/admin/`)**: Native ES Modules dark-theme UI with strict CSP (`script-src 'self'; style-src 'self'`), authenticated via `ADMIN_PASSWORD` in `.env` for managing `data/accounts.json`, `data/databases.json` (full CRUD + Test Connection), and daily JSON query logs (`data/logs/logs-YYYY-MM-DD.json`).
 
 ## Directory Structure
 
@@ -56,11 +56,12 @@ src/
 │   ├── accounts.ts          # Zod-validated AccountStore (data/accounts.json) with atomic writes & reload
 │   ├── crypto.ts            # Cryptographic & token helpers (scrypt, timingSafeEqual, HS256 JWT, SHA-256)
 │   ├── ipFilter.ts          # IPv4/IPv6 & CIDR allowlist matcher (node:net BlockList)
-│   ├── redis.ts             # Optional RedisCoordinator (Pub/Sub reload, DB heartbeats, cache, logs)
+│   ├── auditLogs.ts         # Daily JSON query log store (data/logs/logs-YYYY-MM-DD.json) & CSV export
+│   ├── redis.ts             # Optional RedisCoordinator (Pub/Sub reload, DB heartbeats, cache)
 │   └── utils.ts             # Shared HTML/template, atomic JSON I/O, Zod & HTTP helpers
 ├── db/
 │   ├── index.ts             # Zod-validated DatabaseManager (v2 multi-DB + v1->v2 auto-migration)
-│   ├── logger.ts            # executeWithQueryLog wrapper + Redis query log sink
+│   ├── logger.ts            # executeWithQueryLog wrapper + query log sink
 │   ├── sql.ts               # SQL Server connection pool & read-only client
 │   ├── mongo.ts             # MongoDB connection pool & read-only client
 │   └── pg.ts                # PostgreSQL connection pool & read-only client

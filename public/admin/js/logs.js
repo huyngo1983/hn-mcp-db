@@ -90,12 +90,45 @@ export function syncDatabaseFilterOptions() {
   }
 }
 
+export function syncDateFilterOptions(availableDates) {
+  const select = el('logFilterDate');
+  if (!select) return;
+  const prevValue = select.value;
+  select.innerHTML = '';
+
+  const allOpt = document.createElement('option');
+  allOpt.value = '';
+  allOpt.textContent = 'All Dates';
+  select.appendChild(allOpt);
+
+  const dates = Array.isArray(availableDates) ? availableDates : [];
+  const seen = new Set();
+  for (const d of dates) {
+    if (seen.has(d)) continue;
+    seen.add(d);
+    const opt = document.createElement('option');
+    opt.value = d;
+    opt.textContent = d;
+    select.appendChild(opt);
+  }
+
+  if (prevValue && seen.has(prevValue)) {
+    select.value = prevValue;
+  }
+}
+
+function formatLogTime(ts, singleDate) {
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return String(ts || '-');
+  return singleDate ? d.toLocaleTimeString() : d.toLocaleString();
+}
+
 function setLogsViewMode(mode) {
   logsState.mode = mode === 'group' ? 'group' : 'normal';
   el('logsModeNormalBtn').classList.toggle('active', logsState.mode === 'normal');
   el('logsModeGroupBtn').classList.toggle('active', logsState.mode === 'group');
   el('logGroupGapSec').classList.toggle('hidden', logsState.mode !== 'group');
-  renderLogs(logsState.items, logsState.redisEnabled);
+  renderLogs(logsState.items, logsState.availableDates, logsState.selectedDate);
 }
 
 function formatLogDetails(entry) {
@@ -211,7 +244,8 @@ function renderNormalLogs(tbody, logs) {
 
     const tdTime = document.createElement('td');
     tdTime.className = 'mono';
-    tdTime.textContent = new Date(entry.timestamp).toLocaleTimeString();
+    tdTime.textContent = formatLogTime(entry.timestamp, Boolean(logsState.selectedDate));
+    tdTime.title = entry.timestamp || '';
 
     const tdProvider = document.createElement('td');
     const provWrap = document.createElement('div');
@@ -344,8 +378,9 @@ function renderGroupedLogs(tbody, logs) {
     const providers = [...new Set(group.entries.map((e) => e.provider))];
     const dbIds = [...new Set(group.entries.map((e) => e.databaseId).filter(Boolean))];
 
-    const startStr = new Date(group.startTs).toLocaleTimeString();
-    const endStr = new Date(group.lastTs).toLocaleTimeString();
+    const singleDate = Boolean(logsState.selectedDate);
+    const startStr = formatLogTime(group.startTs, singleDate);
+    const endStr = formatLogTime(group.lastTs, singleDate);
     const timeRangeText = startStr === endStr ? startStr : startStr + ' – ' + endStr;
 
     const tr = document.createElement('tr');
@@ -483,7 +518,7 @@ function renderGroupedLogs(tbody, logs) {
       const stepMeta = document.createElement('span');
       stepMeta.className = 'mono muted-text';
       const metaParts = [
-        new Date(entry.timestamp).toLocaleTimeString(),
+        formatLogTime(entry.timestamp, singleDate),
         entry.durationMs + 'ms',
       ];
       if (entry.resultCount !== undefined) metaParts.push(entry.resultCount + ' rows');
@@ -562,19 +597,30 @@ function renderGroupedLogs(tbody, logs) {
   }
 }
 
-export function renderLogs(logs, redisEnabled, fileEnabled) {
+export function renderLogs(logs, availableDates, selectedDate) {
   logsState.items = logs || [];
-  logsState.redisEnabled = Boolean(redisEnabled);
+  logsState.availableDates = Array.isArray(availableDates) ? availableDates : [];
+  logsState.selectedDate = selectedDate || '';
 
-  const sourceSelect = el('logFilterSource');
-  if (sourceSelect) {
-    sourceSelect.classList.toggle('hidden', !logsState.redisEnabled);
-    if (!logsState.redisEnabled && fileEnabled) {
-      sourceSelect.value = 'file';
+  const hintEl = el('logsMetaHint');
+  if (hintEl) {
+    if (logsState.selectedDate) {
+      hintEl.textContent =
+        'File: data/logs/logs-' +
+        logsState.selectedDate +
+        '.json  |  Showing ' +
+        logsState.items.length +
+        ' entries';
+    } else {
+      hintEl.textContent =
+        'Stored daily in data/logs/logs-YYYY-MM-DD.json  |  ' +
+        logsState.availableDates.length +
+        ' day file(s)  |  Showing ' +
+        logsState.items.length +
+        ' entries';
     }
   }
 
-  el('logsDisabledNotice').classList.toggle('hidden', logsState.redisEnabled);
   const tbody = el('logsBody');
   tbody.innerHTML = '';
 
@@ -583,10 +629,7 @@ export function renderLogs(logs, redisEnabled, fileEnabled) {
     const td = document.createElement('td');
     td.colSpan = 9;
     td.className = 'empty-cell';
-    td.textContent =
-      logsState.redisEnabled || fileEnabled
-        ? 'No query logs found for the selected filters.'
-        : 'Query logging is disabled.';
+    td.textContent = 'No query logs found for the selected filters.';
     tr.appendChild(td);
     tbody.appendChild(tr);
     return;
@@ -601,13 +644,13 @@ export function renderLogs(logs, redisEnabled, fileEnabled) {
 
 function buildLogsFilterParams(limit) {
   const params = new URLSearchParams();
-  const sourceEl = el('logFilterSource');
-  const source = sourceEl && !sourceEl.classList.contains('hidden') ? sourceEl.value : '';
+  const dateEl = el('logFilterDate');
+  const date = dateEl ? dateEl.value : '';
   const provider = el('logFilterProvider').value;
   const databaseId = el('logFilterDatabase').value;
   const status = el('logFilterStatus').value;
   const accountId = el('logFilterAccount').value.trim();
-  if (source) params.set('source', source);
+  if (date) params.set('date', date);
   if (provider) params.set('provider', provider);
   if (databaseId) params.set('databaseId', databaseId);
   if (status) params.set('status', status);
@@ -622,7 +665,9 @@ export async function loadLogs(silent) {
   try {
     const params = buildLogsFilterParams(100);
     const data = await apiFetch('/admin/api/logs?' + params.toString(), { method: 'GET' });
-    renderLogs(data.logs || [], Boolean(data.redisEnabled), Boolean(data.fileEnabled));
+    const dates = Array.isArray(data.availableDates) ? data.availableDates : [];
+    syncDateFilterOptions(dates);
+    renderLogs(data.logs || [], dates, data.selectedDate || '');
   } catch (err) {
     if (!silent) throw err;
   } finally {
@@ -642,7 +687,7 @@ export function bindLogEvents() {
   el('logGroupGapSec').addEventListener('change', () => {
     const parsed = Number.parseInt(el('logGroupGapSec').value, 10);
     logsState.gapSec = Number.isFinite(parsed) && parsed > 0 ? parsed : 20;
-    renderLogs(logsState.items, logsState.redisEnabled);
+    renderLogs(logsState.items, logsState.availableDates, logsState.selectedDate);
   });
   el('logsRefreshSelect').addEventListener('change', () => {
     const isCustom = el('logsRefreshSelect').value === 'custom';
@@ -664,7 +709,7 @@ export function bindLogEvents() {
   });
   el('logsExportJsonBtn').addEventListener('click', () => triggerLogsExport('json'));
   el('logsExportCsvBtn').addEventListener('click', () => triggerLogsExport('csv'));
-  el('logFilterSource').addEventListener('change', () =>
+  el('logFilterDate').addEventListener('change', () =>
     loadLogs().catch((err) => showToast(err.message, 'err')),
   );
   el('logFilterProvider').addEventListener('change', () =>
@@ -678,11 +723,19 @@ export function bindLogEvents() {
   );
   el('logFilterAccount').addEventListener('input', () => loadLogs().catch(() => undefined));
   el('logsClearBtn').addEventListener('click', async () => {
-    if (!confirm('Clear stored query logs (Redis and persistent audit log file)?')) return;
+    const selectedDate = el('logFilterDate').value;
+    const msg = selectedDate
+      ? 'Clear query logs for ' + selectedDate + ' (data/logs/logs-' + selectedDate + '.json)?'
+      : 'Clear all daily query log files (data/logs/logs-*.json)?';
+    if (!confirm(msg)) return;
     try {
-      await apiFetch('/admin/api/logs', { method: 'DELETE' });
+      const qs = selectedDate ? '?date=' + encodeURIComponent(selectedDate) : '';
+      await apiFetch('/admin/api/logs' + qs, { method: 'DELETE' });
+      if (selectedDate) {
+        el('logFilterDate').value = '';
+      }
       await loadLogs();
-      showToast('Cleared query logs', 'ok');
+      showToast(selectedDate ? 'Cleared logs for ' + selectedDate : 'Cleared all query logs', 'ok');
     } catch (err) {
       showToast(err.message, 'err');
     }

@@ -36,10 +36,11 @@ hn-mcp-db/
 │   │   ├── utils.ts      # ALL shared general-purpose utilities (HTML/template, atomic JSON I/O, Zod formatting, HTTP/body parsers, masking/truncation)
 │   │   ├── config.ts     # Environment variable parsing & AppConfig
 │   │   ├── accounts.ts   # JSON-backed AccountStore (data/accounts.json) for API keys & OAuth clients
-│   │   └── redis.ts      # Optional RedisCoordinator (ioredis) for Pub/Sub reload, DB status, OAuth codes, Admin sessions, cache, 1h query logs
+│   │   ├── auditLogs.ts  # Daily JSON query log store (data/logs/logs-YYYY-MM-DD.json) & CSV export
+│   │   └── redis.ts      # Optional RedisCoordinator (ioredis) for Pub/Sub reload, DB status, OAuth codes, Admin sessions, cache
 │   ├── db/
 │   │   ├── index.ts      # DatabaseManager backed by data/databases.json (hot-reload, test connections, env provider filtering)
-│   │   ├── logger.ts     # executeWithQueryLog wrapper + Redis query log sink
+│   │   ├── logger.ts     # executeWithQueryLog wrapper + query log sink
 │   │   ├── sql.ts        # Read-only MSSQL client & SQL validator
 │   │   ├── mongo.ts      # Read-only MongoDB client & query/pipeline validator
 │   │   └── pg.ts         # Read-only PostgreSQL client & SQL validator

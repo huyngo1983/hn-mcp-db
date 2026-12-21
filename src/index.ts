@@ -55,9 +55,6 @@ async function publishLocalDbStatuses(): Promise<void> {
 setQueryLogSink((entry) => {
   auditLogStore.append(entry);
   usageStatsStore.recordQueryLog(entry);
-  if (redis) {
-    return redis.appendQueryLog(entry);
-  }
 });
 
 if (redis) {
@@ -256,6 +253,7 @@ const httpServer: http.Server = app.listen(config.port, config.host, () => {
     `[Auth] Loaded accounts from ${accountStore.getFilePath()} (apiKeys: ${accountSummary.apiKeys.enabled}/${accountSummary.apiKeys.total} enabled, oauthClients: ${accountSummary.oauthClients.enabled}/${accountSummary.oauthClients.total} enabled)`,
   );
   console.log(`[DB] Loaded databases from ${databaseManager.getFilePath()}`);
+  console.log(`[Logs] Daily JSON logs directory: ${auditLogStore.getLogsDir()}`);
   if (config.admin.enabled) {
     console.log(`[Admin] Management UI: ${config.publicUrl}/admin`);
   }

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { McpProvider } from '../db/index.js';
-import type { QueryLogEntry } from './redis.js';
+import type { QueryLogEntry } from './auditLogs.js';
 import { writeJsonFileAtomically } from './utils.js';
 
 const MAX_DAILY_BUCKETS = 90;

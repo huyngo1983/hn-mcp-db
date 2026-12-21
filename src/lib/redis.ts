@@ -2,7 +2,6 @@ import { Redis } from 'ioredis';
 import type { McpProvider } from '../db/index.js';
 import type { AuthorizationCodeRecord } from '../oauth.js';
 import { generateUuid } from './crypto.js';
-import { truncateString } from './utils.js';
 
 export interface RedisConfig {
   url: string;
@@ -36,29 +35,6 @@ export interface AdminSessionRecord {
   expiresAt: string;
 }
 
-export interface QueryLogEntry {
-  id: string;
-  timestamp: string;
-  provider: McpProvider;
-  databaseId?: string;
-  target: string;
-  operation: string;
-  status: 'ok' | 'error';
-  durationMs: number;
-  accountId?: string;
-  accountName?: string;
-  ip?: string;
-  userAgent?: string;
-  collection?: string;
-  query?: string;
-  params?: Record<string, unknown>;
-  resultCount?: number;
-  error?: string;
-}
-
-export const QUERY_LOG_TTL_SECONDS = 3600; // 1 hour
-export const QUERY_LOG_MAX_ENTRIES = 1000;
-
 export interface RedisCommandClientLike {
   status: string;
   on(event: string, listener: (...args: unknown[]) => void): unknown;
@@ -67,11 +43,6 @@ export interface RedisCommandClientLike {
   set(key: string, value: string, expiryMode: 'EX', time: number): Promise<unknown>;
   del(...keys: string[]): Promise<number>;
   getdel?(key: string): Promise<string | null>;
-  zadd(key: string, score: number, member: string): Promise<number | string>;
-  zremrangebyscore(key: string, min: number | string, max: number | string): Promise<number>;
-  zremrangebyrank(key: string, start: number, stop: number): Promise<number>;
-  zrevrange(key: string, start: number, stop: number): Promise<string[]>;
-  expire(key: string, seconds: number): Promise<number>;
   multi(): {
     get(key: string): unknown;
     del(key: string): unknown;
@@ -102,15 +73,6 @@ export interface RedisCoordinatorOptions {
 }
 
 const DB_STATUS_TTL_SECONDS = 30;
-
-function sanitizeLogEntry(entry: QueryLogEntry): QueryLogEntry {
-  return {
-    ...entry,
-    ...(entry.userAgent !== undefined ? { userAgent: truncateString(entry.userAgent, 200) } : {}),
-    ...(entry.query !== undefined ? { query: truncateString(entry.query, 2000) } : {}),
-    ...(entry.error !== undefined ? { error: truncateString(entry.error, 1000) } : {}),
-  };
-}
 
 export class RedisCoordinator {
   readonly instanceId = generateUuid();
@@ -355,89 +317,6 @@ export class RedisCoordinator {
 
   async deleteAdminSession(jti: string): Promise<void> {
     await this.cmdClient.del(this.adminSessionKey(jti));
-  }
-
-  private queryLogsKey(): string {
-    return `${this.prefix}:logs:queries`;
-  }
-
-  async appendQueryLog(entry: QueryLogEntry): Promise<void> {
-    const key = this.queryLogsKey();
-    const sanitized = sanitizeLogEntry(entry);
-    const parsedTime = Date.parse(sanitized.timestamp);
-    const score = Number.isNaN(parsedTime) ? Date.now() : parsedTime;
-    const cutoff = score - QUERY_LOG_TTL_SECONDS * 1000;
-
-    try {
-      await this.cmdClient.zadd(key, score, JSON.stringify(sanitized));
-      await this.cmdClient.zremrangebyscore(key, '-inf', cutoff);
-      await this.cmdClient.zremrangebyrank(key, 0, -(QUERY_LOG_MAX_ENTRIES + 1));
-      await this.cmdClient.expire(key, QUERY_LOG_TTL_SECONDS);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error('[Redis] Failed to append query log:', msg);
-    }
-  }
-
-  async getQueryLogs(options?: {
-    provider?: McpProvider;
-    databaseId?: string;
-    status?: 'ok' | 'error';
-    accountId?: string;
-    limit?: number;
-  }): Promise<QueryLogEntry[]> {
-    const key = this.queryLogsKey();
-    const cutoff = Date.now() - QUERY_LOG_TTL_SECONDS * 1000;
-    const limit = Math.max(1, Math.min(options?.limit ?? 100, 500));
-    const accountFilter = options?.accountId?.trim().toLowerCase();
-    const databaseFilter = options?.databaseId?.trim();
-
-    try {
-      await this.cmdClient.zremrangebyscore(key, '-inf', cutoff);
-      const rawEntries = await this.cmdClient.zrevrange(key, 0, QUERY_LOG_MAX_ENTRIES - 1);
-      const logs: QueryLogEntry[] = [];
-
-      for (const raw of rawEntries) {
-        try {
-          const parsed = JSON.parse(raw) as QueryLogEntry;
-          if (!parsed || typeof parsed.id !== 'string') {
-            continue;
-          }
-          if (options?.provider && parsed.provider !== options.provider) {
-            continue;
-          }
-          if (databaseFilter && parsed.databaseId !== databaseFilter) {
-            continue;
-          }
-          if (options?.status && parsed.status !== options.status) {
-            continue;
-          }
-          if (
-            accountFilter &&
-            !(parsed.accountId ?? '').toLowerCase().includes(accountFilter) &&
-            !(parsed.accountName ?? '').toLowerCase().includes(accountFilter)
-          ) {
-            continue;
-          }
-          logs.push(parsed);
-          if (logs.length >= limit) {
-            break;
-          }
-        } catch {
-          // Skip malformed log entries
-        }
-      }
-
-      return logs;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error('[Redis] Failed to read query logs:', msg);
-      return [];
-    }
-  }
-
-  async clearQueryLogs(): Promise<void> {
-    await this.cmdClient.del(this.queryLogsKey());
   }
 
   private cacheKey(databaseId: string, key: string): string {

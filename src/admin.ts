@@ -20,7 +20,10 @@ import {
 } from './lib/accounts.js';
 import {
   formatAuditLogsAsCsv,
+  getLogFileNameForDate,
+  isValidLogDate,
   type AuditLogStore,
+  type QueryLogEntry,
 } from './lib/auditLogs.js';
 import type { AppConfig } from './lib/config.js';
 import {
@@ -29,7 +32,7 @@ import {
   timingSafeEqualString,
   verifyHs256Jwt,
 } from './lib/crypto.js';
-import { QUERY_LOG_TTL_SECONDS, type QueryLogEntry, type RedisCoordinator } from './lib/redis.js';
+import type { RedisCoordinator } from './lib/redis.js';
 import type { UsageStatsStore } from './lib/usageStats.js';
 import {
   asOptionalBoolean,
@@ -727,8 +730,26 @@ export function registerAdminRoutes(
     },
   );
 
-  // 8. Query & Audit Logs (Redis 1h live window + persistent data/audit-logs.jsonl + CSV/JSON export)
+  // 8. Query & Audit Logs (daily JSON files: data/logs/logs-YYYY-MM-DD.json + CSV/JSON export)
+  const parseLogDateParam = (
+    raw: unknown,
+  ): { ok: true; date: string | undefined } | { ok: false; error: string } => {
+    const trimmed = asOptionalString(raw)?.trim();
+    if (!trimmed || trimmed.toLowerCase() === 'all') {
+      return { ok: true, date: undefined };
+    }
+    if (!isValidLogDate(trimmed)) {
+      return { ok: false, error: 'Invalid date parameter. Expected YYYY-MM-DD.' };
+    }
+    return { ok: true, date: trimmed };
+  };
+
   const parseLogQueryParams = (req: Request, maxLimit: number, defaultLimit: number) => {
+    const dateResult = parseLogDateParam(req.query.date);
+    if (!dateResult.ok) {
+      return { ok: false as const, error: dateResult.error };
+    }
+
     const rawProvider = asOptionalString(req.query.provider)?.trim().toLowerCase();
     const provider: McpProvider | undefined =
       rawProvider === 'mssql' || rawProvider === 'mongo' || rawProvider === 'pg'
@@ -745,86 +766,59 @@ export function registerAdminRoutes(
     const rawLimit = asOptionalNumber(req.query.limit);
     const limit = rawLimit !== undefined ? Math.max(1, Math.min(rawLimit, maxLimit)) : defaultLimit;
 
-    const rawSource = asOptionalString(req.query.source)?.trim().toLowerCase();
-    const source: 'redis' | 'file' =
-      rawSource === 'file'
-        ? 'file'
-        : rawSource === 'redis'
-          ? 'redis'
-          : redis
-            ? 'redis'
-            : 'file';
-
-    return { provider, databaseId, status, accountId, limit, source };
+    return { ok: true as const, date: dateResult.date, provider, databaseId, status, accountId, limit };
   };
 
-  const fetchFilteredLogs = async (
-    params: ReturnType<typeof parseLogQueryParams>,
-  ): Promise<{ source: 'redis' | 'file'; logs: QueryLogEntry[] }> => {
-    if (params.source === 'file' && auditLogStore) {
-      return {
-        source: 'file',
-        logs: auditLogStore.query({
-          provider: params.provider,
-          databaseId: params.databaseId,
-          status: params.status,
-          accountId: params.accountId,
-          limit: params.limit,
-        }),
-      };
+  const fetchFilteredLogs = (
+    params: Extract<ReturnType<typeof parseLogQueryParams>, { ok: true }>,
+  ): QueryLogEntry[] => {
+    if (!auditLogStore) {
+      return [];
     }
-
-    if (redis) {
-      return {
-        source: 'redis',
-        logs: await redis.getQueryLogs({
-          provider: params.provider,
-          databaseId: params.databaseId,
-          status: params.status,
-          accountId: params.accountId,
-          limit: params.limit,
-        }),
-      };
-    }
-
-    if (auditLogStore) {
-      return {
-        source: 'file',
-        logs: auditLogStore.query({
-          provider: params.provider,
-          databaseId: params.databaseId,
-          status: params.status,
-          accountId: params.accountId,
-          limit: params.limit,
-        }),
-      };
-    }
-
-    return { source: 'redis', logs: [] };
+    return auditLogStore.query({
+      date: params.date,
+      provider: params.provider,
+      databaseId: params.databaseId,
+      status: params.status,
+      accountId: params.accountId,
+      limit: params.limit,
+    });
   };
 
-  app.get('/admin/api/logs', requireAdminSession, async (req: Request, res: Response) => {
+  app.get('/admin/api/logs', requireAdminSession, (req: Request, res: Response) => {
     const params = parseLogQueryParams(req, 500, 100);
-    const { source, logs } = await fetchFilteredLogs(params);
+    if (!params.ok) {
+      res.status(400).json({ error: params.error });
+      return;
+    }
+
+    const availableDates = auditLogStore ? auditLogStore.listDates() : [];
+    const logs = fetchFilteredLogs(params);
 
     res.status(200).json({
-      redisEnabled: Boolean(redis),
-      fileEnabled: Boolean(auditLogStore),
-      source,
-      ttlSeconds: QUERY_LOG_TTL_SECONDS,
+      availableDates,
+      selectedDate: params.date ?? null,
+      fileName: params.date ? getLogFileNameForDate(params.date) : null,
       count: logs.length,
       logs,
     });
   });
 
-  app.get('/admin/api/logs/export', requireAdminSession, async (req: Request, res: Response) => {
+  app.get('/admin/api/logs/export', requireAdminSession, (req: Request, res: Response) => {
     const params = parseLogQueryParams(req, 5000, 5000);
+    if (!params.ok) {
+      res.status(400).json({ error: params.error });
+      return;
+    }
+
     const rawFormat = asOptionalString(req.query.format)?.trim().toLowerCase();
     const format: 'csv' | 'json' = rawFormat === 'csv' ? 'csv' : 'json';
 
-    const { source, logs } = await fetchFilteredLogs(params);
+    const logs = fetchFilteredLogs(params);
     const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
-    const filename = `hn-mcp-db-audit-logs-${source}-${stamp}.${format}`;
+    const filename = params.date
+      ? `hn-mcp-db-logs-${params.date}.${format}`
+      : `hn-mcp-db-logs-all-${stamp}.${format}`;
 
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     if (format === 'csv') {
@@ -838,7 +832,7 @@ export function registerAdminRoutes(
       `${JSON.stringify(
         {
           exportedAt: new Date().toISOString(),
-          source,
+          date: params.date ?? 'all',
           count: logs.length,
           logs,
         },
@@ -848,13 +842,15 @@ export function registerAdminRoutes(
     );
   });
 
-  app.delete('/admin/api/logs', requireAdminSession, async (req: Request, res: Response) => {
-    const scope = asOptionalString(req.query.scope)?.trim().toLowerCase() || 'all';
-    if (redis && scope !== 'file') {
-      await redis.clearQueryLogs();
+  app.delete('/admin/api/logs', requireAdminSession, (req: Request, res: Response) => {
+    const dateResult = parseLogDateParam(req.query.date);
+    if (!dateResult.ok) {
+      res.status(400).json({ error: dateResult.error });
+      return;
     }
-    if (auditLogStore && scope !== 'redis') {
-      auditLogStore.clear();
+
+    if (auditLogStore) {
+      auditLogStore.clear(dateResult.date);
     }
     res.status(204).end();
   });
