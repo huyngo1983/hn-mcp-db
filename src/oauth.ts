@@ -1,6 +1,8 @@
 import path from 'node:path';
 import type { Express, Request, Response } from 'express';
 import {
+  DEFAULT_ACCESS_TOKEN_TTL_SECONDS,
+  DEFAULT_REFRESH_TOKEN_TTL_SECONDS,
   isValidRedirectUri,
   type AccountStore,
   type OAuthClientAccount,
@@ -69,8 +71,6 @@ interface AuthorizeParams {
   responseType: string;
 }
 
-const ACCESS_TOKEN_TTL_SECONDS = 3600; // 1 hour
-const REFRESH_TOKEN_TTL_SECONDS = 30 * 24 * 3600; // 30 days
 const AUTH_CODE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const DEFAULT_SCOPE = 'mcp:read';
 const SUPPORTED_SCOPES = ['mcp:read'];
@@ -195,6 +195,10 @@ function issueTokens(
   clientId: string,
   scope: string,
   resource: string,
+  ttl?: {
+    accessTokenTtlSeconds?: number;
+    refreshTokenTtlSeconds?: number;
+  },
 ): {
   access_token: string;
   token_type: 'Bearer';
@@ -204,6 +208,8 @@ function issueTokens(
 } {
   const nowSeconds = Math.floor(Date.now() / 1000);
   const audience = resource || `${config.publicUrl}/mcp`;
+  const accessTtlSeconds = ttl?.accessTokenTtlSeconds ?? DEFAULT_ACCESS_TOKEN_TTL_SECONDS;
+  const refreshTtlSeconds = ttl?.refreshTokenTtlSeconds ?? DEFAULT_REFRESH_TOKEN_TTL_SECONDS;
 
   const accessPayload: OAuthTokenPayload = {
     iss: config.publicUrl,
@@ -213,7 +219,7 @@ function issueTokens(
     scope,
     type: 'access',
     iat: nowSeconds,
-    exp: nowSeconds + ACCESS_TOKEN_TTL_SECONDS,
+    exp: nowSeconds + accessTtlSeconds,
     jti: generateUuid(),
   };
 
@@ -225,14 +231,14 @@ function issueTokens(
     scope,
     type: 'refresh',
     iat: nowSeconds,
-    exp: nowSeconds + REFRESH_TOKEN_TTL_SECONDS,
+    exp: nowSeconds + refreshTtlSeconds,
     jti: generateUuid(),
   };
 
   return {
     access_token: signHs256Jwt(accessPayload, config.tokenSecret),
     token_type: 'Bearer',
-    expires_in: ACCESS_TOKEN_TTL_SECONDS,
+    expires_in: accessTtlSeconds,
     refresh_token: signHs256Jwt(refreshPayload, config.tokenSecret),
     scope,
   };
@@ -251,6 +257,25 @@ function validateRequestedScopes(requestedScope: string, allowedScopes: string[]
   return null;
 }
 
+function extractRequestDomain(req: Request, fallbackPublicUrl: string): string {
+  const forwardedHost = req.get('x-forwarded-host');
+  if (forwardedHost) {
+    const firstHost = forwardedHost.split(',')[0]?.trim();
+    if (firstHost) {
+      return firstHost;
+    }
+  }
+  const host = req.get('host')?.trim();
+  if (host) {
+    return host;
+  }
+  try {
+    return new URL(fallbackPublicUrl).host;
+  } catch {
+    return '';
+  }
+}
+
 export function registerOAuthRoutes(
   app: Express,
   config: OAuthConfig,
@@ -260,6 +285,25 @@ export function registerOAuthRoutes(
 ): void {
   const template = approvalPageTemplate ?? loadApprovalPageTemplate();
   const authorizationCodes = new Map<string, AuthorizationCodeRecord>();
+
+  const recordClientAuthLog = async (
+    req: Request,
+    clientId: string,
+    details: {
+      event: 'authorize' | 'token' | 'refresh';
+      status: 'ok' | 'denied' | 'failed';
+      redirectUri?: string;
+      scope?: string;
+      reason?: string;
+    },
+  ): Promise<void> => {
+    await accountStore.recordOAuthClientAuthLog(clientId, {
+      ...details,
+      ip: getClientIp(req),
+      domain: extractRequestDomain(req, config.publicUrl),
+      userAgent: req.get('user-agent') || 'unknown',
+    });
+  };
 
   const pruneExpiredCodes = (): void => {
     const now = Date.now();
@@ -394,6 +438,13 @@ export function registerOAuthRoutes(
 
     const decision = asString(req.body?.decision).trim();
     if (decision === 'deny') {
+      await recordClientAuthLog(req, client.clientId, {
+        event: 'authorize',
+        status: 'denied',
+        redirectUri: params.redirectUri,
+        scope: params.scope,
+        reason: 'User denied access',
+      });
       const denyUrl = new URL(params.redirectUri);
       denyUrl.searchParams.set('error', 'access_denied');
       denyUrl.searchParams.set('error_description', 'User denied access request.');
@@ -407,6 +458,13 @@ export function registerOAuthRoutes(
 
     const submittedPassword = asString(req.body?.password);
     if (!accountStore.verifyOAuthApprovalPassword(client, submittedPassword)) {
+      await recordClientAuthLog(req, client.clientId, {
+        event: 'authorize',
+        status: 'failed',
+        redirectUri: params.redirectUri,
+        scope: params.scope,
+        reason: 'Invalid approval password',
+      });
       setNoStoreHeaders(res);
       res.setHeader('Content-Security-Policy', AUTHORIZE_PAGE_CSP);
       res
@@ -435,6 +493,13 @@ export function registerOAuthRoutes(
     } else {
       authorizationCodes.set(code, record);
     }
+
+    await recordClientAuthLog(req, client.clientId, {
+      event: 'authorize',
+      status: 'ok',
+      redirectUri: params.redirectUri,
+      scope: params.scope,
+    });
 
     const redirectUrl = new URL(params.redirectUri);
     redirectUrl.searchParams.set('code', code);
@@ -491,22 +556,50 @@ export function registerOAuthRoutes(
 
       const clientIp = getClientIp(req);
       if (!isIpAllowed(clientIp, client.allowedIps)) {
+        await recordClientAuthLog(req, client.clientId, {
+          event: 'token',
+          status: 'failed',
+          redirectUri,
+          scope: record.scope,
+          reason: 'IP not allowed',
+        });
         console.warn(`[OAuth] IP blocked on /oauth/token for "${client.clientId}" from ${clientIp}`);
         sendOAuthError(res, 403, 'ip_not_allowed', 'Client IP is not permitted for this OAuth client.');
         return;
       }
 
       if (clientId && !timingSafeEqualString(clientId, record.clientId)) {
+        await recordClientAuthLog(req, client.clientId, {
+          event: 'token',
+          status: 'failed',
+          redirectUri,
+          scope: record.scope,
+          reason: 'client_id mismatch',
+        });
         sendOAuthError(res, 400, 'invalid_grant', 'client_id does not match authorization request.');
         return;
       }
 
       if (client.clientSecret && !accountStore.verifyOAuthClientSecret(client, clientSecret)) {
+        await recordClientAuthLog(req, client.clientId, {
+          event: 'token',
+          status: 'failed',
+          redirectUri,
+          scope: record.scope,
+          reason: 'Invalid client_secret',
+        });
         sendOAuthError(res, 401, 'invalid_client', 'Invalid or missing client_secret.');
         return;
       }
 
       if (record.redirectUri !== redirectUri) {
+        await recordClientAuthLog(req, client.clientId, {
+          event: 'token',
+          status: 'failed',
+          redirectUri,
+          scope: record.scope,
+          reason: 'redirect_uri mismatch',
+        });
         sendOAuthError(res, 400, 'invalid_grant', 'redirect_uri does not match authorization request.');
         return;
       }
@@ -514,11 +607,28 @@ export function registerOAuthRoutes(
       const computedChallenge = sha256Base64Url(codeVerifier, 'ascii');
 
       if (!timingSafeEqualString(computedChallenge, record.codeChallenge)) {
+        await recordClientAuthLog(req, client.clientId, {
+          event: 'token',
+          status: 'failed',
+          redirectUri,
+          scope: record.scope,
+          reason: 'PKCE verification failed',
+        });
         sendOAuthError(res, 400, 'invalid_grant', 'PKCE code_verifier verification failed.');
         return;
       }
 
-      const tokenResponse = issueTokens(config, record.clientId, record.scope, record.resource);
+      await recordClientAuthLog(req, client.clientId, {
+        event: 'token',
+        status: 'ok',
+        redirectUri: record.redirectUri,
+        scope: record.scope,
+      });
+
+      const tokenResponse = issueTokens(config, record.clientId, record.scope, record.resource, {
+        accessTokenTtlSeconds: client.accessTokenTtlSeconds,
+        refreshTokenTtlSeconds: client.refreshTokenTtlSeconds,
+      });
       res.status(200).json(tokenResponse);
       return;
     }
@@ -544,17 +654,35 @@ export function registerOAuthRoutes(
 
       const clientIp = getClientIp(req);
       if (!isIpAllowed(clientIp, client.allowedIps)) {
+        await recordClientAuthLog(req, client.clientId, {
+          event: 'refresh',
+          status: 'failed',
+          scope: payload.scope,
+          reason: 'IP not allowed',
+        });
         console.warn(`[OAuth] IP blocked on /oauth/token for "${client.clientId}" from ${clientIp}`);
         sendOAuthError(res, 403, 'ip_not_allowed', 'Client IP is not permitted for this OAuth client.');
         return;
       }
 
       if (clientId && !timingSafeEqualString(clientId, payload.client_id)) {
+        await recordClientAuthLog(req, client.clientId, {
+          event: 'refresh',
+          status: 'failed',
+          scope: payload.scope,
+          reason: 'client_id mismatch',
+        });
         sendOAuthError(res, 400, 'invalid_grant', 'client_id does not match refresh token.');
         return;
       }
 
       if (client.clientSecret && !accountStore.verifyOAuthClientSecret(client, clientSecret)) {
+        await recordClientAuthLog(req, client.clientId, {
+          event: 'refresh',
+          status: 'failed',
+          scope: payload.scope,
+          reason: 'Invalid client_secret',
+        });
         sendOAuthError(res, 401, 'invalid_client', 'Invalid or missing client_secret.');
         return;
       }
@@ -563,11 +691,26 @@ export function registerOAuthRoutes(
         asString(req.body?.scope).trim() || payload.scope || client.scopes.join(' ') || DEFAULT_SCOPE;
       const scopeError = validateRequestedScopes(requestedScope, client.scopes);
       if (scopeError) {
+        await recordClientAuthLog(req, client.clientId, {
+          event: 'refresh',
+          status: 'failed',
+          scope: requestedScope,
+          reason: scopeError,
+        });
         sendOAuthError(res, 400, 'invalid_scope', scopeError);
         return;
       }
 
-      const tokenResponse = issueTokens(config, payload.client_id, requestedScope, payload.aud);
+      await recordClientAuthLog(req, client.clientId, {
+        event: 'refresh',
+        status: 'ok',
+        scope: requestedScope,
+      });
+
+      const tokenResponse = issueTokens(config, payload.client_id, requestedScope, payload.aud, {
+        accessTokenTtlSeconds: client.accessTokenTtlSeconds,
+        refreshTokenTtlSeconds: client.refreshTokenTtlSeconds,
+      });
       res.status(200).json(tokenResponse);
       return;
     }

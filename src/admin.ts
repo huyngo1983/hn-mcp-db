@@ -593,6 +593,8 @@ export function registerAdminRoutes(
         enabled: asOptionalBoolean(body.enabled),
         redirectUris: asOptionalStringArray(body.redirectUris),
         scopes: asOptionalStringArray(body.scopes),
+        accessTokenTtlSeconds: asOptionalNumber(body.accessTokenTtlSeconds),
+        refreshTokenTtlSeconds: asOptionalNumber(body.refreshTokenTtlSeconds),
         allowedDatabases: asOptionalStringArray(body.allowedDatabases),
         allowedIps: asOptionalStringArray(body.allowedIps),
       });
@@ -617,10 +619,25 @@ export function registerAdminRoutes(
           enabled: asOptionalBoolean(body.enabled),
           redirectUris: asOptionalStringArray(body.redirectUris),
           scopes: asOptionalStringArray(body.scopes),
+          accessTokenTtlSeconds: asOptionalNumber(body.accessTokenTtlSeconds),
+          refreshTokenTtlSeconds: asOptionalNumber(body.refreshTokenTtlSeconds),
           allowedDatabases: asOptionalStringArray(body.allowedDatabases),
           allowedIps: asOptionalStringArray(body.allowedIps),
         });
         res.status(200).json(result);
+      } catch (error) {
+        handleAdminError(res, error);
+      }
+    },
+  );
+
+  app.delete(
+    '/admin/api/oauth-clients/:clientId/logs',
+    requireAdminSession,
+    async (req: Request, res: Response) => {
+      try {
+        await accountStore.clearOAuthClientLogs(String(req.params.clientId));
+        res.status(204).end();
       } catch (error) {
         handleAdminError(res, error);
       }

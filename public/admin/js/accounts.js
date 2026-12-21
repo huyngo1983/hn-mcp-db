@@ -219,6 +219,139 @@ export function renderApiKeys() {
   }
 }
 
+function formatTtlShort(seconds) {
+  const s = Number(seconds);
+  if (!Number.isFinite(s) || s <= 0) return '-';
+  if (s >= 86400 && s % 86400 === 0) return s / 86400 + 'd';
+  if (s >= 3600 && s % 3600 === 0) return s / 3600 + 'h';
+  if (s >= 60 && s % 60 === 0) return s / 60 + 'm';
+  return s + 's';
+}
+
+function formatAuthLogTimestamp(iso) {
+  if (!iso) return '-';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? String(iso) : d.toLocaleString();
+}
+
+function buildOAuthLogsDetailRow(client) {
+  const logs = Array.isArray(client.logs) ? client.logs : [];
+  const isExpanded = state.expandedOAuthClientIds.has(client.clientId);
+
+  const detailTr = document.createElement('tr');
+  detailTr.className = 'log-detail-row' + (isExpanded ? '' : ' hidden');
+
+  const detailTd = document.createElement('td');
+  detailTd.colSpan = 10;
+
+  const header = document.createElement('div');
+  header.className = 'log-detail-header';
+
+  const meta = document.createElement('div');
+  meta.className = 'log-detail-meta mono';
+  const metaLabel = document.createElement('span');
+  metaLabel.textContent =
+    'Auth Logs for ' + client.clientId + ' (' + logs.length + ' recorded, max 50)';
+  meta.appendChild(metaLabel);
+  header.appendChild(meta);
+
+  if (logs.length > 0) {
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'btn-danger btn-sm';
+    clearBtn.textContent = 'Clear Logs';
+    clearBtn.addEventListener('click', () => clearOAuthClientLogs(client));
+    header.appendChild(clearBtn);
+  }
+
+  detailTd.appendChild(header);
+
+  if (logs.length === 0) {
+    const emptyDiv = document.createElement('div');
+    emptyDiv.className = 'muted-text';
+    emptyDiv.textContent = 'No authentication logs recorded yet for this client.';
+    detailTd.appendChild(emptyDiv);
+  } else {
+    const wrap = document.createElement('div');
+    wrap.className = 'table-wrap';
+
+    const tbl = document.createElement('table');
+    tbl.className = 'oauth-logs-table';
+
+    const thead = document.createElement('thead');
+    const headRow = document.createElement('tr');
+    for (const col of ['Time', 'Event', 'Status', 'IP', 'Domain', 'User-Agent', 'Details']) {
+      const th = document.createElement('th');
+      th.textContent = col;
+      headRow.appendChild(th);
+    }
+    thead.appendChild(headRow);
+
+    const tbody = document.createElement('tbody');
+    for (const log of logs) {
+      const lTr = document.createElement('tr');
+
+      const tdTime = document.createElement('td');
+      tdTime.className = 'mono';
+      tdTime.textContent = formatAuthLogTimestamp(log.timestamp);
+      tdTime.title = log.timestamp || '';
+
+      const tdEvent = document.createElement('td');
+      tdEvent.appendChild(createBadge(log.event || '-', 'badge-info'));
+
+      const tdStatus = document.createElement('td');
+      const statusClass =
+        log.status === 'ok'
+          ? 'badge-ok'
+          : log.status === 'denied'
+            ? 'badge-warn'
+            : 'badge-off';
+      tdStatus.appendChild(createBadge(log.status || '-', statusClass));
+
+      const tdIp = document.createElement('td');
+      tdIp.className = 'mono';
+      tdIp.textContent = log.ip || '-';
+
+      const tdDomain = document.createElement('td');
+      const domainDiv = document.createElement('div');
+      domainDiv.className = 'mono';
+      domainDiv.textContent = log.domain || '-';
+      tdDomain.appendChild(domainDiv);
+      if (log.redirectUri) {
+        const redirDiv = document.createElement('div');
+        redirDiv.className = 'log-ua-sub mono';
+        redirDiv.textContent = log.redirectUri;
+        redirDiv.title = log.redirectUri;
+        tdDomain.appendChild(redirDiv);
+      }
+
+      const tdUa = document.createElement('td');
+      const uaDiv = document.createElement('div');
+      uaDiv.className = 'mono oauth-log-ua';
+      uaDiv.textContent = log.userAgent || '-';
+      uaDiv.title = log.userAgent || '';
+      tdUa.appendChild(uaDiv);
+
+      const detailParts = [];
+      if (log.scope) detailParts.push('scope: ' + log.scope);
+      if (log.reason) detailParts.push(log.reason);
+      const tdDetails = document.createElement('td');
+      tdDetails.className = 'mono';
+      tdDetails.textContent = detailParts.join(' · ') || '-';
+
+      lTr.append(tdTime, tdEvent, tdStatus, tdIp, tdDomain, tdUa, tdDetails);
+      tbody.appendChild(lTr);
+    }
+
+    tbl.append(thead, tbody);
+    wrap.appendChild(tbl);
+    detailTd.appendChild(wrap);
+  }
+
+  detailTr.appendChild(detailTd);
+  return detailTr;
+}
+
 export function renderOAuthClients() {
   const tbody = el('oauthClientsBody');
   tbody.innerHTML = '';
@@ -226,7 +359,7 @@ export function renderOAuthClients() {
   if (state.oauthClients.length === 0) {
     const tr = document.createElement('tr');
     const td = document.createElement('td');
-    td.colSpan = 9;
+    td.colSpan = 10;
     td.className = 'empty-cell';
     td.textContent = 'No OAuth clients configured yet.';
     tr.appendChild(td);
@@ -235,7 +368,13 @@ export function renderOAuthClients() {
   }
 
   for (const client of state.oauthClients) {
+    const logs = Array.isArray(client.logs) ? client.logs : [];
+    const isInitiallyExpanded = state.expandedOAuthClientIds.has(client.clientId);
+
     const tr = document.createElement('tr');
+    if (isInitiallyExpanded) {
+      tr.classList.add('log-row-expanded');
+    }
 
     const tdId = document.createElement('td');
     tdId.className = 'mono';
@@ -251,6 +390,13 @@ export function renderOAuthClients() {
         client.hasClientSecret ? 'badge-info' : 'badge-warn',
       ),
     );
+    const accessTtl = client.accessTokenTtlSeconds ?? 3600;
+    const refreshTtl = client.refreshTokenTtlSeconds ?? 2592000;
+    const ttlDiv = document.createElement('div');
+    ttlDiv.className = 'log-ua-sub mono';
+    ttlDiv.textContent = 'TTL: ' + formatTtlShort(accessTtl) + ' / ' + formatTtlShort(refreshTtl);
+    ttlDiv.title = 'Access: ' + accessTtl + 's, Refresh: ' + refreshTtl + 's';
+    tdType.appendChild(ttlDiv);
 
     const tdDbs = renderAllowedDatabasesCell(client.allowedDatabases);
     const tdIps = renderAllowedIpsCell(client.allowedIps);
@@ -271,6 +417,14 @@ export function renderOAuthClients() {
         client.enabled ? 'badge-ok' : 'badge-off',
       ),
     );
+
+    const tdLogs = document.createElement('td');
+    const toggleLogsBtn = document.createElement('button');
+    toggleLogsBtn.type = 'button';
+    toggleLogsBtn.className = 'btn-secondary btn-sm log-toggle-btn';
+    toggleLogsBtn.setAttribute('aria-expanded', String(isInitiallyExpanded));
+    toggleLogsBtn.textContent = (isInitiallyExpanded ? '▾ Logs (' : '▸ Logs (') + logs.length + ')';
+    tdLogs.appendChild(toggleLogsBtn);
 
     const tdActions = document.createElement('td');
     const actions = document.createElement('div');
@@ -297,8 +451,22 @@ export function renderOAuthClients() {
     actions.append(toggleBtn, editBtn, delBtn);
     tdActions.appendChild(actions);
 
-    tr.append(tdId, tdName, tdType, tdDbs, tdIps, tdRedirects, tdScopes, tdStatus, tdActions);
-    tbody.appendChild(tr);
+    tr.append(tdId, tdName, tdType, tdDbs, tdIps, tdRedirects, tdScopes, tdStatus, tdLogs, tdActions);
+
+    const detailTr = buildOAuthLogsDetailRow(client);
+    toggleLogsBtn.addEventListener('click', () => {
+      const isExpanded = !detailTr.classList.toggle('hidden');
+      tr.classList.toggle('log-row-expanded', isExpanded);
+      toggleLogsBtn.setAttribute('aria-expanded', String(isExpanded));
+      toggleLogsBtn.textContent = (isExpanded ? '▾ Logs (' : '▸ Logs (') + logs.length + ')';
+      if (isExpanded) {
+        state.expandedOAuthClientIds.add(client.clientId);
+      } else {
+        state.expandedOAuthClientIds.delete(client.clientId);
+      }
+    });
+
+    tbody.append(tr, detailTr);
   }
 }
 
@@ -372,6 +540,22 @@ async function toggleOAuthClient(client) {
   }
 }
 
+async function clearOAuthClientLogs(client) {
+  if (!confirm('Clear all authentication logs for OAuth client "' + client.clientId + '"?')) {
+    return;
+  }
+  try {
+    await apiFetch(
+      '/admin/api/oauth-clients/' + encodeURIComponent(client.clientId) + '/logs',
+      { method: 'DELETE' },
+    );
+    await loadAccounts();
+    showToast('Cleared auth logs for "' + client.clientId + '"', 'ok');
+  } catch (err) {
+    showToast(err.message, 'err');
+  }
+}
+
 async function deleteOAuthClient(client) {
   if (!confirm('Delete OAuth client "' + client.clientId + '"? Existing tokens for this client will be rejected immediately.')) {
     return;
@@ -435,6 +619,12 @@ function openOAuthModal(client) {
 
   el('ocRedirectUris').value = client ? client.redirectUris.join('\n') : '';
   el('ocScopes').value = client ? client.scopes.join(', ') : 'mcp:read';
+  el('ocAccessTokenTtl').value = String(
+    client && client.accessTokenTtlSeconds ? client.accessTokenTtlSeconds : 3600,
+  );
+  el('ocRefreshTokenTtl').value = String(
+    client && client.refreshTokenTtlSeconds ? client.refreshTokenTtlSeconds : 2592000,
+  );
   el('ocEnabled').checked = client ? client.enabled : true;
 
   renderAllowedDatabasesCheckboxes('ocAllowedDatabasesList', client ? client.allowedDatabases : []);
@@ -544,6 +734,8 @@ export function bindAccountEvents() {
       .value.split(',')
       .map((s) => s.trim())
       .filter(Boolean);
+    const accessTokenTtlSeconds = Number(el('ocAccessTokenTtl').value);
+    const refreshTokenTtlSeconds = Number(el('ocRefreshTokenTtl').value);
     const enabled = el('ocEnabled').checked;
     const allowedDatabases = getSelectedAllowedDatabases('ocAllowedDatabasesList');
     const allowedIps = parseLinesInput(el('ocAllowedIps').value);
@@ -555,6 +747,8 @@ export function bindAccountEvents() {
           enabled,
           redirectUris,
           scopes: scopes.length > 0 ? scopes : ['mcp:read'],
+          accessTokenTtlSeconds,
+          refreshTokenTtlSeconds,
           allowedDatabases,
           allowedIps,
         };
@@ -596,6 +790,8 @@ export function bindAccountEvents() {
           enabled,
           redirectUris,
           scopes: scopes.length > 0 ? scopes : ['mcp:read'],
+          accessTokenTtlSeconds,
+          refreshTokenTtlSeconds,
           allowedDatabases,
           allowedIps,
         };

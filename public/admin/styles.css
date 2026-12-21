@@ -872,3 +872,34 @@ textarea:focus {
   font-size: 0.95rem;
   color: #e2e8f0;
 }
+
+/* OAuth client auth logs nested table */
+.oauth-logs-table {
+  width: 100%;
+  border-collapse: collapse;
+  background: #0b1220;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 0.82rem;
+}
+
+.oauth-logs-table th,
+.oauth-logs-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.oauth-logs-table th {
+  font-size: 0.72rem;
+}
+
+.oauth-logs-table tr:last-child td {
+  border-bottom: none;
+}
+
+.oauth-log-ua {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

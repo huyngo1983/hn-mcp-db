@@ -12,8 +12,17 @@ import {
   formatZodIssues,
   maskSecret,
   readJsonFileOrThrow,
+  truncateString,
   writeJsonFileAtomically,
 } from './utils.js';
+
+export const OAUTH_CLIENT_MAX_LOGS = 50;
+export const DEFAULT_ACCESS_TOKEN_TTL_SECONDS = 3600; // 1 hour
+export const DEFAULT_REFRESH_TOKEN_TTL_SECONDS = 30 * 24 * 3600; // 30 days
+export const MIN_ACCESS_TOKEN_TTL_SECONDS = 60; // 1 minute
+export const MAX_ACCESS_TOKEN_TTL_SECONDS = 30 * 24 * 3600; // 30 days
+export const MIN_REFRESH_TOKEN_TTL_SECONDS = 300; // 5 minutes
+export const MAX_REFRESH_TOKEN_TTL_SECONDS = 365 * 24 * 3600; // 365 days
 
 /**
  * Validates that a redirect URI uses HTTPS or HTTP on localhost/loopback.
@@ -127,6 +136,32 @@ const RawApprovalPasswordSchema = z
   .min(6, 'approvalPassword must be at least 6 characters')
   .max(256, 'approvalPassword must be at most 256 characters');
 
+export const OAuthClientAuthLogSchema = z.object({
+  timestamp: z.string().trim().min(1),
+  event: z.enum(['authorize', 'token', 'refresh']),
+  status: z.enum(['ok', 'denied', 'failed']),
+  ip: z.string().trim().max(128).default('unknown'),
+  domain: z.string().trim().max(255).default(''),
+  userAgent: z.string().trim().max(300).default('unknown'),
+  redirectUri: z.string().trim().max(500).optional(),
+  scope: z.string().trim().max(256).optional(),
+  reason: z.string().trim().max(300).optional(),
+});
+
+export type OAuthClientAuthLog = z.infer<typeof OAuthClientAuthLogSchema>;
+
+export interface RecordOAuthClientAuthLogInput {
+  event: 'authorize' | 'token' | 'refresh';
+  status: 'ok' | 'denied' | 'failed';
+  ip: string;
+  domain: string;
+  userAgent: string;
+  redirectUri?: string;
+  scope?: string;
+  reason?: string;
+  timestamp?: string;
+}
+
 export const OAuthClientAccountSchema = z.object({
   clientId: z
     .string()
@@ -155,8 +190,26 @@ export const OAuthClientAccountSchema = z.object({
     .min(1, 'OAuth client scopes must contain at least one scope')
     .optional()
     .default(['mcp:read']),
+  accessTokenTtlSeconds: z
+    .number()
+    .int('accessTokenTtlSeconds must be an integer')
+    .min(MIN_ACCESS_TOKEN_TTL_SECONDS, `accessTokenTtlSeconds must be at least ${MIN_ACCESS_TOKEN_TTL_SECONDS} seconds`)
+    .max(MAX_ACCESS_TOKEN_TTL_SECONDS, `accessTokenTtlSeconds must be at most ${MAX_ACCESS_TOKEN_TTL_SECONDS} seconds`)
+    .optional()
+    .default(DEFAULT_ACCESS_TOKEN_TTL_SECONDS),
+  refreshTokenTtlSeconds: z
+    .number()
+    .int('refreshTokenTtlSeconds must be an integer')
+    .min(MIN_REFRESH_TOKEN_TTL_SECONDS, `refreshTokenTtlSeconds must be at least ${MIN_REFRESH_TOKEN_TTL_SECONDS} seconds`)
+    .max(MAX_REFRESH_TOKEN_TTL_SECONDS, `refreshTokenTtlSeconds must be at most ${MAX_REFRESH_TOKEN_TTL_SECONDS} seconds`)
+    .optional()
+    .default(DEFAULT_REFRESH_TOKEN_TTL_SECONDS),
   allowedDatabases: allowedDatabasesSchema,
   allowedIps: allowedIpsSchema,
+  logs: z.array(OAuthClientAuthLogSchema).optional().default([]),
+}).refine((client) => client.refreshTokenTtlSeconds >= client.accessTokenTtlSeconds, {
+  path: ['refreshTokenTtlSeconds'],
+  message: 'refreshTokenTtlSeconds must be greater than or equal to accessTokenTtlSeconds',
 });
 
 export const AccountsDataSchema = z.object({
@@ -186,8 +239,11 @@ export interface MaskedOAuthClientAccount {
   enabled: boolean;
   redirectUris: string[];
   scopes: string[];
+  accessTokenTtlSeconds: number;
+  refreshTokenTtlSeconds: number;
   allowedDatabases: string[];
   allowedIps: string[];
+  logs: OAuthClientAuthLog[];
 }
 
 export interface AccountsSummary {
@@ -230,6 +286,8 @@ export interface CreateOAuthClientInput {
   enabled?: boolean;
   redirectUris?: string[];
   scopes?: string[];
+  accessTokenTtlSeconds?: number;
+  refreshTokenTtlSeconds?: number;
   allowedDatabases?: string[];
   allowedIps?: string[];
 }
@@ -242,6 +300,8 @@ export interface UpdateOAuthClientPatch {
   enabled?: boolean;
   redirectUris?: string[];
   scopes?: string[];
+  accessTokenTtlSeconds?: number;
+  refreshTokenTtlSeconds?: number;
   allowedDatabases?: string[];
   allowedIps?: string[];
 }
@@ -418,8 +478,11 @@ export class AccountStore {
         enabled: client.enabled,
         redirectUris: [...client.redirectUris],
         scopes: [...client.scopes],
+        accessTokenTtlSeconds: client.accessTokenTtlSeconds,
+        refreshTokenTtlSeconds: client.refreshTokenTtlSeconds,
         allowedDatabases: [...client.allowedDatabases],
         allowedIps: [...client.allowedIps],
+        logs: client.logs.map((entry) => ({ ...entry })),
       })),
     };
   }
@@ -438,6 +501,7 @@ export class AccountStore {
           scopes: [...item.scopes],
           allowedDatabases: [...item.allowedDatabases],
           allowedIps: [...item.allowedIps],
+          logs: item.logs.map((entry) => ({ ...entry })),
         })),
       };
 
@@ -585,8 +649,11 @@ export class AccountStore {
         enabled: input.enabled ?? true,
         redirectUris: input.redirectUris ?? [],
         scopes: input.scopes && input.scopes.length > 0 ? input.scopes : ['mcp:read'],
+        accessTokenTtlSeconds: input.accessTokenTtlSeconds ?? DEFAULT_ACCESS_TOKEN_TTL_SECONDS,
+        refreshTokenTtlSeconds: input.refreshTokenTtlSeconds ?? DEFAULT_REFRESH_TOKEN_TTL_SECONDS,
         allowedDatabases: input.allowedDatabases ?? [],
         allowedIps: input.allowedIps ?? [],
+        logs: [],
       });
       if (!candidate.success) {
         throw new AccountValidationError(formatZodIssues(candidate.error.issues));
@@ -647,9 +714,18 @@ export class AccountStore {
               ? patch.scopes
               : ['mcp:read']
             : existing.scopes,
+        accessTokenTtlSeconds:
+          patch.accessTokenTtlSeconds !== undefined
+            ? patch.accessTokenTtlSeconds
+            : existing.accessTokenTtlSeconds,
+        refreshTokenTtlSeconds:
+          patch.refreshTokenTtlSeconds !== undefined
+            ? patch.refreshTokenTtlSeconds
+            : existing.refreshTokenTtlSeconds,
         allowedDatabases:
           patch.allowedDatabases !== undefined ? patch.allowedDatabases : existing.allowedDatabases,
         allowedIps: patch.allowedIps !== undefined ? patch.allowedIps : existing.allowedIps,
+        logs: existing.logs,
       });
       if (!candidate.success) {
         throw new AccountValidationError(formatZodIssues(candidate.error.issues));
@@ -667,8 +743,11 @@ export class AccountStore {
             enabled: candidate.data.enabled,
             redirectUris: [...candidate.data.redirectUris],
             scopes: [...candidate.data.scopes],
+            accessTokenTtlSeconds: candidate.data.accessTokenTtlSeconds,
+            refreshTokenTtlSeconds: candidate.data.refreshTokenTtlSeconds,
             allowedDatabases: [...candidate.data.allowedDatabases],
             allowedIps: [...candidate.data.allowedIps],
+            logs: candidate.data.logs.map((entry) => ({ ...entry })),
           },
           ...(generatedSecret ? { generatedSecret } : {}),
         },
@@ -683,6 +762,79 @@ export class AccountStore {
         throw new AccountNotFoundError(`OAuth client "${clientId}" was not found.`);
       }
       draft.oauthClients.splice(index, 1);
+      return { nextData: draft, result: undefined };
+    });
+  }
+
+  async recordOAuthClientAuthLog(
+    clientId: string,
+    input: RecordOAuthClientAuthLogInput,
+  ): Promise<void> {
+    const trimmedClientId = clientId.trim();
+    if (!trimmedClientId) {
+      return;
+    }
+
+    const entryCandidate = OAuthClientAuthLogSchema.safeParse({
+      timestamp: input.timestamp || new Date().toISOString(),
+      event: input.event,
+      status: input.status,
+      ip: truncateString(input.ip || 'unknown', 128),
+      domain: truncateString(input.domain || '', 255),
+      userAgent: truncateString(input.userAgent || 'unknown', 250),
+      ...(input.redirectUri !== undefined
+        ? { redirectUri: truncateString(input.redirectUri, 500) }
+        : {}),
+      ...(input.scope !== undefined ? { scope: truncateString(input.scope, 256) } : {}),
+      ...(input.reason !== undefined ? { reason: truncateString(input.reason, 300) } : {}),
+    });
+    if (!entryCandidate.success) {
+      return;
+    }
+
+    try {
+      await this.enqueueWrite((draft) => {
+        let baseData: AccountsData = draft;
+        try {
+          baseData = readAccountsFile(this.filePath);
+        } catch {
+          // Fall back to in-memory draft if disk read fails
+        }
+
+        const index = baseData.oauthClients.findIndex((item) => item.clientId === trimmedClientId);
+        if (index === -1) {
+          return { nextData: baseData, result: undefined };
+        }
+
+        const target = baseData.oauthClients[index];
+        const nextLogs = [entryCandidate.data, ...target.logs].slice(0, OAUTH_CLIENT_MAX_LOGS);
+        const nextOAuthClients = [...baseData.oauthClients];
+        nextOAuthClients[index] = { ...target, logs: nextLogs };
+
+        return {
+          nextData: {
+            ...baseData,
+            oauthClients: nextOAuthClients,
+          },
+          result: undefined,
+        };
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(`[Auth] Could not persist OAuth auth log for "${trimmedClientId}" (${msg}).`);
+    }
+  }
+
+  async clearOAuthClientLogs(clientId: string): Promise<void> {
+    return this.enqueueWrite((draft) => {
+      const index = draft.oauthClients.findIndex((item) => item.clientId === clientId);
+      if (index === -1) {
+        throw new AccountNotFoundError(`OAuth client "${clientId}" was not found.`);
+      }
+      draft.oauthClients[index] = {
+        ...draft.oauthClients[index],
+        logs: [],
+      };
       return { nextData: draft, result: undefined };
     });
   }

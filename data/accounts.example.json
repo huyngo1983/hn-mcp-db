@@ -23,8 +23,11 @@
       "scopes": [
         "mcp:read"
       ],
+      "accessTokenTtlSeconds": 3600,
+      "refreshTokenTtlSeconds": 2592000,
       "allowedDatabases": [],
-      "allowedIps": []
+      "allowedIps": [],
+      "logs": []
     }
   ]
 }

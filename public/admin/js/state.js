@@ -10,6 +10,7 @@ export const state = {
   editingApiKeyId: null,
   editingOAuthClientId: null,
   editingDatabaseId: null,
+  expandedOAuthClientIds: new Set(),
 };
 
 export const logsState = {
